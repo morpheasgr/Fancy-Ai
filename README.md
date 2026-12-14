@@ -62,10 +62,12 @@ The project is structured into modular Android and C++/Rust libraries:
 
 ### Prerequisites
 
-- **Android Studio:** Ladybug (2024.2.1) or newer
 - **JDK:** Java 21
-- **Android SDK:** Platform API 35 (targetSdk 35, minSdk 28)
-- **Android NDK:** Version 27+ with CMake 3.22+
+- **Android SDK:** Platform `android-37.0`, build-tools 37.0.0 (compileSdk/targetSdk 37, minSdk 33)
+- **Android NDK:** `30.0.16248370`, CMake `4.1.2` (from the SDK manager)
+- **Hexagon SDK:** 6.7.0.0 Community Edition, e.g. from
+  `https://github.com/snapdragon-toolchain/hexagon-sdk/releases` (unpack it and point
+  `HEXAGON_SDK_ROOT` or `hexagon.sdk.dir` in `local.properties` at the versioned folder)
 
 ### Clone & Open
 
@@ -74,13 +76,23 @@ git clone https://github.com/marpogiii-code/Fancy-Ai.git
 cd Fancy-Ai
 ```
 
-Open the project directory in Android Studio. Gradle will sync dependencies and prepare the native C++ toolchain automatically.
+### DiT engine source (FLUX.2 / Z-Image / Qwen Image)
+
+```bash
+./tools/dit_engine/fetch-source.sh
+```
+
+This fetches the pinned stable-diffusion.cpp + ggml commits. Without it the build still
+succeeds, but the DiT image models will not load.
 
 ### Build via Command Line
 
 ```bash
 ./gradlew assembleDebug
 ```
+
+The `Build APK` GitHub Actions workflow does all of the above and uploads the debug APK
+as a run artifact.
 
 ---
 

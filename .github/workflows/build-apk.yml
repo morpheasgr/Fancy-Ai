@@ -10,11 +10,27 @@ on:
 permissions:
   contents: read
 
+env:
+  # Must match compileSdk / ndkVersion / externalNativeBuild.cmake.version in the module build files.
+  ANDROID_PLATFORM_PKG: "platforms;android-37.0"
+  ANDROID_BUILD_TOOLS_PKG: "build-tools;37.0.0"
+  ANDROID_NDK_VERSION: "30.0.16248370"
+  ANDROID_CMAKE_VERSION: "4.1.2"
+  # Hexagon SDK Community Edition, repackaged for CI by Qualcomm's snapdragon-toolchain project.
+  HEXAGON_SDK_VERSION: "6.7.0.0"
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 240
 
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          df -h /
+
       - name: Check out source
         uses: actions/checkout@v4
 
@@ -27,11 +43,36 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          cmdline-tools-version: 11076708
-          packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018 cmake;3.22.1"
+          cmdline-tools-version: 17093898
+          log-accepted-android-sdk-licenses: false
+          packages: >-
+            platform-tools
+            ${{ env.ANDROID_PLATFORM_PKG }}
+            ${{ env.ANDROID_BUILD_TOOLS_PKG }}
+            ndk;${{ env.ANDROID_NDK_VERSION }}
+            cmake;${{ env.ANDROID_CMAKE_VERSION }}
 
-      - name: Accept Android licenses
-        run: yes | sdkmanager --licenses >/dev/null
+      - name: Install Hexagon SDK
+        run: |
+          sudo mkdir -p /opt/hexagon
+          curl -fL --retry 3 \
+            "https://github.com/snapdragon-toolchain/hexagon-sdk/releases/download/v${HEXAGON_SDK_VERSION}/hexagon-sdk-v${HEXAGON_SDK_VERSION}-amd64-lnx.tar.xz" \
+            | sudo tar -xJ -C /opt/hexagon
+          echo "HEXAGON_SDK_ROOT=/opt/hexagon/${HEXAGON_SDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Fetch DiT engine source
+        run: ./tools/dit_engine/fetch-source.sh
+
+      - name: Write local.properties
+        run: |
+          {
+            echo "sdk.dir=${ANDROID_SDK_ROOT}"
+            echo "hexagon.sdk.dir=${HEXAGON_SDK_ROOT}"
+          } > local.properties
+          cat local.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
