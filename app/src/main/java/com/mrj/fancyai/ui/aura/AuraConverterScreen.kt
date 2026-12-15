@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import com.mrj.fancyai.R
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.AppHeader
+import com.mrj.fancyai.ui.kit.CompactSwitchRow
+import com.mrj.fancyai.ui.kit.PostInput
 import com.mrj.fancyai.ui.theme.Danger
 import com.mrj.fancyai.ui.theme.Ink
 import kotlinx.coroutines.delay
@@ -151,12 +153,12 @@ private fun ConverterSetupSection(
     ConverterTargetSection(
         target = converter.target,
         working = working,
-        onTargetChange = { converter.target = it },
+        onTargetChange = converter::selectTarget,
     )
     EnumSelector(
         title = stringResource(R.string.aura_import_family),
         selected = stringResource(converter.importFamily.labelRes()),
-        options = AuraConverterController.supportedFamilies.map { family ->
+        options = AuraConverterController.supportedFamilies(converter.target).map { family ->
             stringResource(family.labelRes()) to {
                 converter.importFamily = family
                 converter.loadLorasForFamily()
@@ -164,6 +166,15 @@ private fun ConverterSetupSection(
         },
     )
     if (converter.target == ConverterTarget.GGUF) {
+        if (converter.ggufQuant != GgufQuant.F16) {
+            ConverterImatrixSection(
+                useImatrix = converter.useImatrix,
+                prompt = converter.calibrationPrompt,
+                working = working,
+                onUseImatrixChange = { converter.useImatrix = it },
+                onPromptChange = { converter.calibrationPrompt = it },
+            )
+        }
         ConverterQuantSection(
             ggufQuant = converter.ggufQuant,
             working = working,
@@ -172,7 +183,13 @@ private fun ConverterSetupSection(
     } else {
         AuraSection(stringResource(R.string.aura_converter_target)) {
             Text(
-                stringResource(R.string.aura_converter_mnn_note),
+                stringResource(
+                    if (converter.target == ConverterTarget.QNN) {
+                        R.string.aura_converter_qnn_note
+                    } else {
+                        R.string.aura_converter_mnn_note
+                    }
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -210,12 +227,41 @@ private fun ConverterTargetSection(
                             when (item) {
                                 ConverterTarget.GGUF -> stringResource(R.string.aura_converter_target_gguf)
                                 ConverterTarget.MNN -> stringResource(R.string.aura_converter_target_mnn)
+                                ConverterTarget.QNN -> stringResource(R.string.aura_converter_target_qnn)
                             }
                         )
                     },
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ConverterImatrixSection(
+    useImatrix: Boolean,
+    prompt: String,
+    working: Boolean,
+    onUseImatrixChange: (Boolean) -> Unit,
+    onPromptChange: (String) -> Unit,
+) {
+    AuraSection(stringResource(R.string.aura_converter_imatrix)) {
+        CompactSwitchRow(
+            title = stringResource(R.string.aura_converter_imatrix),
+            summary = stringResource(R.string.aura_converter_imatrix_note),
+            checked = useImatrix,
+            onCheckedChange = onUseImatrixChange,
+            enabled = !working,
+        )
+        if (useImatrix) {
+            PostInput(
+                value = prompt,
+                onValueChange = onPromptChange,
+                label = stringResource(R.string.aura_converter_imatrix_prompt),
+                enabled = !working,
+                singleLine = true,
+            )
         }
     }
 }
@@ -285,7 +331,7 @@ private fun ConverterLoraSection(
                 label = stringResource(R.string.aura_lora_strength, lora.strength),
                 value = lora.strength,
                 valueText = stringResource(R.string.aura_lora_multiplier, lora.strength),
-                range = 0f..1.5f,
+                range = -1.5f..1.5f,
                 enabled = !working,
                 onValueChange = { onStrengthChange(lora, it) },
             )

@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define DIT_ENGINE_ABI_VERSION 17
+#define DIT_ENGINE_ABI_VERSION 20
 
 // Name of the single symbol the core resolves after dlopen.
 #define DIT_ENGINE_ENTRY_SYMBOL "dit_engine_get_api"
@@ -116,11 +116,9 @@ typedef struct {
   // VAE tiling for resolutions whose full decode does not fit; 0 disables.
   int vae_tile_size;
   float vae_tile_overlap;
-  // Step caching: mode ("disabled", "easycache", "ucache", "dbcache",
-  // "taylorseer", "cache-dit", "spectrum") and comma-separated key=value
-  // options. NULL or "disabled" disables caching.
+  // Step caching mode ("disabled", "easycache", "ucache", "dbcache",
+  // "taylorseer", "cache-dit", "spectrum"). NULL or "disabled" disables caching.
   const char *cache_mode;
-  const char *cache_option;
 } dit_gen_params;
 
 // Called for sampling and for long auxiliary work so callers can still cancel
@@ -150,6 +148,7 @@ typedef struct {
                    dit_progress_cb progress, dit_preview_cb preview,
                    void *user_data, uint8_t **out_pixels, int *out_width,
                    int *out_height, int *out_channels);
+  void (*cancel)(dit_ctx *ctx);
   void (*free_image)(uint8_t *pixels);
 
   // Last failure on this context, or the last create() failure when ctx is
@@ -165,8 +164,22 @@ typedef struct {
 
   // Converts a model (e.g. safetensors to quantized GGUF) on-device.
   // output_type corresponds to sd_type_t (e.g. 2 for Q4_0, 8 for Q8_0).
+  // tensor_type_rules: optional "regex=ggml_type" overrides ("" when unused),
+  // e.g. "norm=f32,bias=f32,^(img_in|txt_in)\\.=f16".
+  // imatrix_path: optional imatrix file ("" when unused) applied to the quantizers.
   bool (*convert_model)(const char *input_path, const char *vae_path,
-                        const char *output_path, int output_type);
+                        const char *output_path, int output_type,
+                        const char *tensor_type_rules, const char *imatrix_path);
+
+  // Importance-matrix calibration for a subsequent convert_model() call in this
+  // process: imatrix_begin resets and enables activation collection (the
+  // collector hooks the backend eval callback, so it gathers stats during any
+  // generation). imatrix_end writes the collected stats to out_path and stops
+  // collection. Stats persist in memory until the process exits, so the
+  // follow-up convert_model() in the same process picks them up even with an
+  // empty imatrix_path; out_path exists for cross-process reuse.
+  bool (*imatrix_begin)(void);
+  bool (*imatrix_end)(const char *out_path);
 
   // Upscales an RGB8 image using an ESRGAN/RealESRGAN model.
   // out_rgb is allocated with malloc and owned by the caller (or freed with free_image).

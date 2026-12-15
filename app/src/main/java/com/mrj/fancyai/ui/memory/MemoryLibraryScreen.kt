@@ -28,14 +28,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import com.mrj.fancyai.ui.kit.Artwork
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +57,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -68,11 +68,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.mrj.fancyai.R
+import com.mrj.fancyai.service.llm.LlmEngineClient
 import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.service.memory.MemoryRecord
+import com.mrj.fancyai.service.memory.MemorySummarizer
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.AppHeader
+import com.mrj.fancyai.ui.kit.Artwork
 import com.mrj.fancyai.ui.kit.CompactSwitchRow
 import com.mrj.fancyai.ui.kit.MessageMarkdown
 import com.mrj.fancyai.ui.kit.PostInput
@@ -81,9 +84,12 @@ import com.mrj.fancyai.ui.theme.Ink
 import com.mrj.fancyai.ui.theme.SlateRaised
 import com.mrj.fancyai.ui.theme.TextMuted
 import com.mrj.fancyai.ui.theme.TextPrimary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 internal fun MemoryLibraryScreen(onBack: () -> Unit) {
@@ -160,15 +166,27 @@ private fun MemorySettingsPage(controller: MemoryController) {
             controller.recallLatest = it
         })
         Text(pluralStringResource(R.plurals.memory_max_injections, maxInjections, maxInjections), style = MaterialTheme.typography.labelLarge)
-        Slider(value = maxInjections.toFloat().coerceIn(0f, 8f), onValueChange = {
-            maxInjections = it.toInt()
-            controller.maxInjections = maxInjections
-        }, valueRange = 0f..8f, steps = 7)
+        val maxInjectionsState = remember { SliderState(value = maxInjections.toFloat().coerceIn(0f, 8f), steps = 7, trackRange = 0f..8f) }
+        maxInjectionsState.value = maxInjections.toFloat().coerceIn(0f, 8f)
+        Slider(
+            state = maxInjectionsState,
+            onValueChange = {
+                maxInjections = it.toInt()
+                maxInjectionsState.value = maxInjections.toFloat().coerceIn(0f, 8f)
+                controller.maxInjections = maxInjections
+            },
+        )
         Text(stringResource(R.string.memory_minimum_score, String.format(LocalConfiguration.current.locales[0], "%.2f", minimumScore)), style = MaterialTheme.typography.labelLarge)
-        Slider(value = minimumScore.coerceIn(0f, 1f), onValueChange = {
-            minimumScore = it
-            controller.minimumScore = it
-        })
+        val minimumScoreState = remember { SliderState(value = minimumScore.coerceIn(0f, 1f)) }
+        minimumScoreState.value = minimumScore.coerceIn(0f, 1f)
+        Slider(
+            state = minimumScoreState,
+            onValueChange = {
+                minimumScore = it
+                minimumScoreState.value = it
+                controller.minimumScore = it
+            },
+        )
     }
 }
 
@@ -183,6 +201,8 @@ private fun CharacterMemoryPage(character: CharacterCard, controller: MemoryCont
     var loading by remember { mutableStateOf(true) }
     var editing by remember { mutableStateOf<MemoryRecord?>(null) }
     var deleting by remember { mutableStateOf<MemoryRecord?>(null) }
+    var summarizeProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val scope = rememberCoroutineScope()
     var graph by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(character.id, revision, controller.revision) {
         loading = true
@@ -208,6 +228,41 @@ private fun CharacterMemoryPage(character: CharacterCard, controller: MemoryCont
                 autoCollect = it
                 controller.setAutoCollect(character.id, it)
             })
+            val summarizing = summarizeProgress != null
+            TextButton(enabled = !summarizing, onClick = {
+                scope.launch {
+                    val targets = records.filter { it.summary == it.rawText }
+                    if (targets.isEmpty()) return@launch
+                    var done = 0
+                    summarizeProgress = 0 to targets.size
+                    val client = LlmEngineClient(context)
+                    try {
+                        for (record in targets) {
+                            try {
+                                val summary = MemorySummarizer.summarize(context, client, character, record.rawText)
+                                if (summary.isNotBlank()) {
+                                    store.save(record.copy(summary = summary))
+                                    revision++
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                // The record stays verbatim and the batch continues.
+                            }
+                            done++
+                            summarizeProgress = done to targets.size
+                            delay(500.milliseconds)
+                        }
+                    } finally {
+                        client.close()
+                        summarizeProgress = null
+                    }
+                }
+            }) { Text(stringResource(R.string.memory_summarize)) }
+            summarizeProgress?.let { (done, total) ->
+                Text(stringResource(R.string.memory_summarizing, done, total), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
         }
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item {

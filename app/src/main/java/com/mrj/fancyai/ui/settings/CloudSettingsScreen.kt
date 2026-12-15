@@ -35,8 +35,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.mrj.fancyai.R
 import com.mrj.fancyai.service.llm.CloudModelInfo
@@ -81,7 +79,9 @@ internal fun CloudSettingsScreen(
                     when (provider) {
                         CloudProvider.DEEPINFRA -> R.string.cloud_deepinfra_summary
                         CloudProvider.OPENROUTER -> R.string.cloud_openrouter_summary
+                        CloudProvider.NANOGPT -> R.string.cloud_nanogpt_summary
                         CloudProvider.CUSTOM -> R.string.cloud_custom_summary
+                        CloudProvider.HARNESS -> R.string.cloud_harness_summary
                     },
                 ),
                 onBack = onBack,
@@ -120,7 +120,7 @@ private fun LazyListScope.connectionFields(controller: CloudSettingsController) 
     }
     listOfNotNull(
         R.string.cloud_endpoint.takeIf { provider == CloudProvider.CUSTOM },
-        R.string.cloud_api_key,
+        R.string.cloud_api_key.takeIf { provider != CloudProvider.HARNESS },
         R.string.cloud_model_id,
     ).forEach { field ->
         item {
@@ -132,7 +132,9 @@ private fun LazyListScope.connectionFields(controller: CloudSettingsController) 
                     when (provider) {
                         CloudProvider.DEEPINFRA -> R.string.cloud_deepinfra_key_summary
                         CloudProvider.OPENROUTER -> R.string.cloud_openrouter_key_summary
+                        CloudProvider.NANOGPT -> R.string.cloud_nanogpt_key_summary
                         CloudProvider.CUSTOM -> R.string.cloud_custom_key_summary
+                        CloudProvider.HARNESS -> R.string.cloud_harness_key_summary
                     },
                 )
                 else -> Triple(field, controller.model, R.string.cloud_model_id_summary)
@@ -265,7 +267,7 @@ private fun CloudField(
             onValueChange = onChange,
             label = label,
             singleLine = true,
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            secret = secret,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
             modifier = Modifier.fillMaxWidth(),
         )
@@ -281,7 +283,9 @@ private fun CloudField(
 internal fun cloudProviderName(provider: CloudProvider): Int = when (provider) {
     CloudProvider.DEEPINFRA -> R.string.cloud_deepinfra
     CloudProvider.OPENROUTER -> R.string.cloud_openrouter
+    CloudProvider.NANOGPT -> R.string.cloud_nanogpt
     CloudProvider.CUSTOM -> R.string.cloud_custom
+    CloudProvider.HARNESS -> R.string.cloud_harness
 }
 
 @Composable

@@ -8,11 +8,11 @@ import androidx.core.content.edit
 import com.mrj.fancyai.R
 import com.mrj.fancyai.sd.AuraOrientation
 import com.mrj.fancyai.sd.AuraSizes
-import com.mrj.fancyai.sd.MnnBackend
-import com.mrj.fancyai.sd.MnnMemoryPolicy
 import com.mrj.fancyai.sd.DitBackend
 import com.mrj.fancyai.sd.DitCacheMode
 import com.mrj.fancyai.sd.DitPower
+import com.mrj.fancyai.sd.MnnBackend
+import com.mrj.fancyai.sd.MnnMemoryPolicy
 import com.mrj.fancyai.sd.SamplerType
 import com.mrj.fancyai.sd.Schedule
 import com.mrj.fancyai.sd.SdModel
@@ -57,13 +57,13 @@ internal data class AuraImageMetadata(
     @Required val denoising: Float = 0f,
     val guidance: Float = 3.5f,
     val ditCacheMode: String = "",
-    val ditCacheOption: String = "",
     val generationDurationMs: Long? = null,
 ) {
     fun toJson(): JsonObject = JsonObject(auraJson.encodeToJsonElement(serializer(), this).jsonObject + ("provider" to JsonPrimitive("aura")))
 }
 
-internal val AuraImageMetadata.isRemote: Boolean get() = (runtime == AuraEngine.WEBUI.name || runtime == AuraEngine.LOCAL_DREAM.name)
+internal val AuraImageMetadata.isRemote: Boolean get() = (runtime == AuraEngine.WEBUI.name || runtime == AuraEngine.LOCAL_DREAM.name || runtime == AuraEngine.NANOGPT.name)
+internal val AuraImageMetadata.isNanoGpt: Boolean get() = runtime == AuraEngine.NANOGPT.name
 
 internal fun AuraImageMetadata.toCopyText(context: Context): String = buildList {
     prompt.trim().takeIf(String::isNotEmpty)?.let(::add)
@@ -73,6 +73,7 @@ internal fun AuraImageMetadata.toCopyText(context: Context): String = buildList 
     val runtimeName = context.getString(
         when {
             runtime == AuraEngine.LOCAL_DREAM.name -> R.string.aura_local_dream
+            isNanoGpt -> R.string.cloud_nanogpt
             isRemote -> R.string.aura_webui
             runtime == SdRuntimeType.MNN.name -> R.string.engines_mnn
             runtime == SdRuntimeType.DIT.name -> R.string.aura_runtime_dit
@@ -82,6 +83,7 @@ internal fun AuraImageMetadata.toCopyText(context: Context): String = buildList 
     val processorName = context.getString(
         when {
             runtime == AuraEngine.LOCAL_DREAM.name -> R.string.aura_local_dream
+            isNanoGpt -> R.string.cloud_nanogpt
             isRemote -> R.string.aura_webui
             runtime == SdRuntimeType.MNN.name -> MnnBackend.fromName(backend).label()
             runtime == SdRuntimeType.DIT.name -> DitBackend.fromName(backend).label()
@@ -107,13 +109,7 @@ internal fun AuraImageMetadata.toCopyText(context: Context): String = buildList 
     )
     if (runtime == SdRuntimeType.DIT.name && DitCacheMode.fromName(ditCacheMode) != DitCacheMode.DISABLED) {
         val modeLabel = context.getString(DitCacheMode.fromName(ditCacheMode).label())
-        add(
-            if (ditCacheOption.isBlank()) {
-                context.getString(R.string.aura_copy_dit_cache, modeLabel)
-            } else {
-                context.getString(R.string.aura_copy_dit_cache_options, modeLabel, ditCacheOption)
-            },
-        )
+        add(context.getString(R.string.aura_copy_dit_cache, modeLabel))
     }
     if (denoising > 0f) {
         add(
@@ -132,6 +128,7 @@ internal enum class AuraEngine(val label: Int) {
     WEBUI(R.string.aura_webui),
     LOCAL_DREAM(R.string.aura_local_dream),
     LAN(R.string.aura_lan),
+    NANOGPT(R.string.cloud_nanogpt),
 }
 
 internal val AuraEngine.modelsPage: AuraPage
@@ -140,6 +137,7 @@ internal val AuraEngine.modelsPage: AuraPage
         AuraEngine.WEBUI -> AuraPage.WEBUI
         AuraEngine.LOCAL_DREAM -> AuraPage.LOCAL_DREAM
         AuraEngine.LAN -> AuraPage.LAN
+        AuraEngine.NANOGPT -> AuraPage.NANO_GPT
     }
 
 internal enum class AuraDockAction {
@@ -167,6 +165,7 @@ internal enum class AuraPage(
     LOCAL_DREAM(R.string.aura_local_dream, MODELS),
     LOCAL_DREAM_SAMPLING(R.string.generation_title, LOCAL_DREAM),
     LAN(R.string.aura_lan, MODELS),
+    NANO_GPT(R.string.cloud_nanogpt, MODELS),
     WEBUI_SAMPLING(R.string.generation_title, WEBUI),
     ;
 
@@ -208,6 +207,15 @@ internal data class AuraRemoteGenerationConfig(
     override val seed: Long get() = metadata.seed
 }
 
+internal data class AuraNanoGptGenerationConfig(
+    val model: String,
+    val prompt: String,
+    val resolution: String = "",
+    override val metadata: AuraImageMetadata,
+) : AuraGenerationConfig {
+    override val seed: Long get() = metadata.seed
+}
+
 internal const val KEY_AURA_ENGINE = "image_engine"
 internal fun auraEngine(context: Context): AuraEngine {
     return runCatching {
@@ -223,6 +231,7 @@ internal sealed interface AuraGenerationConfig {
 internal fun AuraGenerationConfig.withSeed(seed: Long): AuraGenerationConfig = when (this) {
     is AuraLocalGenerationConfig -> copy(seed = seed, metadata = metadata.copy(seed = seed))
     is AuraRemoteGenerationConfig -> copy(metadata = metadata.copy(seed = seed))
+    is AuraNanoGptGenerationConfig -> copy(metadata = metadata.copy(seed = seed))
     is AuraLanGenerationConfig -> this
 }
 
@@ -246,8 +255,8 @@ internal data class AuraLocalGenerationConfig(
     val backend: String,
     val memoryPolicy: String,
     val ditCacheMode: String,
-    val ditCacheOption: String,
     val ditPower: String,
+    val ditLowRam: Boolean,
     override val metadata: AuraImageMetadata,
 ) : AuraGenerationConfig
 
@@ -261,7 +270,35 @@ internal fun auraGenerationConfig(
         AuraEngine.LOCAL -> auraLocalGenerationConfig(context, imagePrompt, includePromptPrefix, rollSeed)
         AuraEngine.WEBUI, AuraEngine.LOCAL_DREAM -> auraRemoteGenerationConfig(context, imagePrompt, includePromptPrefix, rollSeed)
         AuraEngine.LAN -> auraLanGenerationConfig(context, imagePrompt, includePromptPrefix)
+        AuraEngine.NANOGPT -> auraNanoGptGenerationConfig(context, imagePrompt, includePromptPrefix, rollSeed)
     }
+}
+
+internal fun auraNanoGptGenerationConfig(
+    context: Context,
+    imagePrompt: String,
+    includePromptPrefix: Boolean = true,
+    rollSeed: Boolean = true,
+): AuraNanoGptGenerationConfig {
+    val preferences = context.getSharedPreferences(AURA_PREFERENCES, Context.MODE_PRIVATE)
+    val model = preferences.getString(KEY_NANOGPT_IMAGE_MODEL, null)?.takeIf(String::isNotBlank)
+        ?: NANOGPT_DEFAULT_IMAGE_MODEL
+    val resolution = preferences.getString(KEY_NANOGPT_RESOLUTION, "").orEmpty().trim()
+    val seed = if (rollSeed) {
+        SeedPolicy.roll()
+    } else {
+        preferences.getString(KEY_NANOGPT_SEED, DEFAULT_SEED)?.toLongOrNull() ?: 0L
+    }
+    val macros = MacroBus(context)
+    val prefix = preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty()
+    val prompt = macros.text(if (includePromptPrefix) studioPrompt(prefix, imagePrompt) else imagePrompt)
+    val metadata = AuraImageMetadata(
+        prompt = prompt,
+        seed = seed,
+        model = model,
+        runtime = AuraEngine.NANOGPT.name,
+    )
+    return AuraNanoGptGenerationConfig(model = model, prompt = prompt, resolution = resolution, metadata = metadata)
 }
 
 internal fun resolveDimensions(preferences: SharedPreferences, model: File, modelInfo: AuraModel, isDit: Boolean): Pair<Int, Int> {
@@ -281,46 +318,6 @@ private fun resolveSeed(preferences: SharedPreferences, model: File, rollSeed: B
     } else {
         SeedPolicy.roll().also {
             preferences.edit { putString("model.${model.name}.$KEY_SEED", it.toString()) }
-        }
-    }
-}
-
-private fun resolveDitCacheOption(preferences: SharedPreferences, modelName: String, mode: DitCacheMode): String {
-    fun pref(key: String, default: String): String =
-        preferences.getString("model.$modelName.$key", default)?.trim()?.ifEmpty { default } ?: default
-    return when (mode) {
-        DitCacheMode.DISABLED -> ""
-        DitCacheMode.EASYCACHE -> buildString {
-            append("threshold=").append(pref(KEY_DIT_EASYCACHE_THRESHOLD, DEFAULT_DIT_EASYCACHE_THRESHOLD))
-            append(",start=").append(pref(KEY_DIT_EASYCACHE_START, DEFAULT_DIT_EASYCACHE_START))
-            append(",end=").append(pref(KEY_DIT_EASYCACHE_END, DEFAULT_DIT_EASYCACHE_END))
-        }
-        DitCacheMode.DBCACHE, DitCacheMode.TAYLORSEER, DitCacheMode.CACHE_DIT -> buildString {
-            append("threshold=").append(pref(KEY_DIT_CACHE_THRESHOLD, DEFAULT_DIT_CACHE_THRESHOLD))
-            append(",warmup=").append(pref(KEY_DIT_CACHE_WARMUP, DEFAULT_DIT_CACHE_WARMUP))
-            append(",fn=").append(pref(KEY_DIT_CACHE_FN, DEFAULT_DIT_CACHE_FN))
-            append(",bn=").append(pref(KEY_DIT_CACHE_BN, DEFAULT_DIT_CACHE_BN))
-            append(",max_cached=").append(pref(KEY_DIT_CACHE_MAX_CACHED, DEFAULT_DIT_CACHE_MAX_CACHED))
-            append(",max_continuous=").append(pref(KEY_DIT_CACHE_MAX_CONTINUOUS, DEFAULT_DIT_CACHE_MAX_CONTINUOUS))
-            if ((mode == DitCacheMode.TAYLORSEER) || (mode == DitCacheMode.CACHE_DIT)) {
-                append(",derivatives=").append(pref(KEY_DIT_CACHE_DERIVATIVES, DEFAULT_DIT_CACHE_DERIVATIVES))
-                append(",interval=").append(pref(KEY_DIT_CACHE_INTERVAL, DEFAULT_DIT_CACHE_INTERVAL))
-            }
-            val scmDynamic = preferences.getBoolean("model.$modelName.$KEY_DIT_CACHE_SCM_DYNAMIC", true)
-            append(",scm_dynamic=").append(if (scmDynamic) "1" else "0")
-            val scmMask = preferences.getString("model.$modelName.$KEY_DIT_CACHE_SCM_MASK", "")?.trim().orEmpty()
-            if (scmMask.isNotEmpty()) {
-                append(",scm_mask=").append(scmMask)
-            }
-        }
-        DitCacheMode.SPECTRUM -> buildString {
-            append("warmup=").append(pref(KEY_DIT_SPECTRUM_WARMUP, DEFAULT_DIT_SPECTRUM_WARMUP))
-            append(",window=").append(pref(KEY_DIT_SPECTRUM_WINDOW, DEFAULT_DIT_SPECTRUM_WINDOW))
-            append(",m=").append(pref(KEY_DIT_SPECTRUM_M, DEFAULT_DIT_SPECTRUM_M))
-            append(",w=").append(pref(KEY_DIT_SPECTRUM_W, DEFAULT_DIT_SPECTRUM_W))
-            append(",lam=").append(pref(KEY_DIT_SPECTRUM_LAM, DEFAULT_DIT_SPECTRUM_LAM))
-            append(",flex=").append(pref(KEY_DIT_SPECTRUM_FLEX, DEFAULT_DIT_SPECTRUM_FLEX))
-            append(",stop=").append(pref(KEY_DIT_SPECTRUM_STOP, DEFAULT_DIT_SPECTRUM_STOP))
         }
     }
 }
@@ -350,7 +347,9 @@ internal fun auraLocalGenerationConfig(
     val (width, height) = resolveDimensions(preferences, model, modelInfo, isDit)
     val seed = resolveSeed(preferences, model, rollSeed)
     val macros = MacroBus(context)
-    val prompt = macros.text(if (includePromptPrefix) studioPrompt(preferences.getString("model.${model.name}.$KEY_PROMPT_PREFIX", "").orEmpty(), imagePrompt) else imagePrompt)
+    val modelPrefix = preferences.getString("model.${model.name}.$KEY_PROMPT_PREFIX", null)?.takeIf(String::isNotBlank)
+    val rawPromptPrefix = modelPrefix ?: preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty()
+    val prompt = macros.text(if (includePromptPrefix) studioPrompt(rawPromptPrefix, imagePrompt) else imagePrompt)
     val negative = macros.text(preferences.getString(KEY_NEGATIVE_PROMPT, "").orEmpty().trim())
     val sampler = preferences.getString("model.${model.name}.$KEY_SAMPLER", defaultSampler) ?: defaultSampler
     val schedule = preferences.getString("model.${model.name}.$KEY_SCHEDULE", defaultSchedule) ?: defaultSchedule
@@ -363,7 +362,6 @@ internal fun auraLocalGenerationConfig(
         DitCacheMode.DISABLED
     }
     val ditCacheMode = ditCacheModeEnum.name
-    val ditCacheOption = resolveDitCacheOption(preferences, model.name, ditCacheModeEnum)
     val ditPower = if (isDit) DitPower.fromName(preferences.getString("model.${model.name}.$KEY_DIT_POWER", DitPower.MAX.name)).name else DitPower.MAX.name
     val activeLoras = listLorasForModel(context, modelInfo).filter { it.enabled }
     val loraPaths = activeLoras.map { it.file.absolutePath }
@@ -386,7 +384,6 @@ internal fun auraLocalGenerationConfig(
         memoryPolicy = memoryPolicy,
         denoising = 0f,
         ditCacheMode = if (ditCacheModeEnum != DitCacheMode.DISABLED) ditCacheMode else "",
-        ditCacheOption = ditCacheOption,
     )
     return AuraLocalGenerationConfig(
         modelPath = model.path,
@@ -406,8 +403,8 @@ internal fun auraLocalGenerationConfig(
         backend = backend,
         memoryPolicy = memoryPolicy,
         ditCacheMode = ditCacheMode,
-        ditCacheOption = ditCacheOption,
         ditPower = ditPower,
+        ditLowRam = preferences.getBoolean("model.${model.name}.$KEY_DIT_LOW_RAM", preferences.getBoolean(KEY_DIT_LOW_RAM, false)),
         metadata = metadata,
     )
 }
@@ -415,7 +412,33 @@ internal fun auraLocalGenerationConfig(
 internal fun studioPrompt(prefix: String, prompt: String): String {
     val cleanPrefix = prefix.trim().trimEnd(',', ' ')
     val cleanPrompt = prompt.trim().trimStart(',', ' ')
-    return listOf(cleanPrefix, cleanPrompt).asSequence().filter(String::isNotBlank).joinToString(", ")
+    if (cleanPrefix.isBlank()) return cleanPrompt
+    if (cleanPrompt.isBlank()) return cleanPrefix
+    if (cleanPrompt.startsWith(cleanPrefix, ignoreCase = true)) return cleanPrompt
+    return "$cleanPrefix, $cleanPrompt"
+}
+
+internal fun currentPromptPrefix(context: Context, modelPath: String? = null): String {
+    val preferences = context.getSharedPreferences(AURA_PREFERENCES, Context.MODE_PRIVATE)
+    val engine = auraEngine(context)
+    if (engine == AuraEngine.WEBUI || engine == AuraEngine.LOCAL_DREAM) {
+        val connection = remoteConnection(context, engine)
+        return remoteSettings(context, connection).promptPrefix.ifEmpty {
+            preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty()
+        }
+    }
+    if (engine == AuraEngine.LAN) {
+        return preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty()
+    }
+    val selectedPath = modelPath ?: preferences.getString(KEY_MODEL, null)
+    val modelName = selectedPath?.let { File(it).name }
+    val modelPrefix = modelName?.let { preferences.getString("model.$it.$KEY_PROMPT_PREFIX", null) }?.takeIf(String::isNotBlank)
+    return modelPrefix ?: preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty()
+}
+
+internal fun fullStudioPrompt(context: Context, prompt: String, modelPath: String? = null): String {
+    val prefix = currentPromptPrefix(context, modelPath)
+    return studioPrompt(prefix, prompt)
 }
 
 internal const val AURA_PREFERENCES = "aura"
@@ -437,48 +460,15 @@ internal const val KEY_SEED_LOCKED = "seed_locked"
 internal const val KEY_V_PRED = "v_pred"
 internal const val KEY_DIT_CACHE_MODE = "dit_cache_mode"
 internal const val KEY_DIT_POWER = "dit_power"
-internal const val KEY_DIT_EASYCACHE_THRESHOLD = "dit_easycache_threshold"
-internal const val KEY_DIT_EASYCACHE_START = "dit_easycache_start"
-internal const val KEY_DIT_EASYCACHE_END = "dit_easycache_end"
-internal const val KEY_DIT_CACHE_THRESHOLD = "dit_cache_threshold"
-internal const val KEY_DIT_CACHE_WARMUP = "dit_cache_warmup"
-internal const val KEY_DIT_CACHE_FN = "dit_cache_fn"
-internal const val KEY_DIT_CACHE_BN = "dit_cache_bn"
-internal const val KEY_DIT_CACHE_MAX_CACHED = "dit_cache_max_cached"
-internal const val KEY_DIT_CACHE_MAX_CONTINUOUS = "dit_cache_max_continuous"
-internal const val KEY_DIT_CACHE_DERIVATIVES = "dit_cache_derivatives"
-internal const val KEY_DIT_CACHE_INTERVAL = "dit_cache_interval"
-internal const val KEY_DIT_CACHE_SCM_MASK = "dit_cache_scm_mask"
-internal const val KEY_DIT_CACHE_SCM_DYNAMIC = "dit_cache_scm_dynamic"
-internal const val KEY_DIT_SPECTRUM_WARMUP = "dit_spectrum_warmup"
-internal const val KEY_DIT_SPECTRUM_WINDOW = "dit_spectrum_window"
-internal const val KEY_DIT_SPECTRUM_M = "dit_spectrum_m"
-internal const val KEY_DIT_SPECTRUM_W = "dit_spectrum_w"
-internal const val KEY_DIT_SPECTRUM_LAM = "dit_spectrum_lam"
-internal const val KEY_DIT_SPECTRUM_FLEX = "dit_spectrum_flex"
-internal const val KEY_DIT_SPECTRUM_STOP = "dit_spectrum_stop"
-internal const val DEFAULT_DIT_EASYCACHE_THRESHOLD = "0.2"
-internal const val DEFAULT_DIT_EASYCACHE_START = "0.15"
-internal const val DEFAULT_DIT_EASYCACHE_END = "0.95"
-internal const val DEFAULT_DIT_CACHE_THRESHOLD = "0.08"
-internal const val DEFAULT_DIT_CACHE_WARMUP = "8"
-internal const val DEFAULT_DIT_CACHE_FN = "8"
-internal const val DEFAULT_DIT_CACHE_BN = "0"
-internal const val DEFAULT_DIT_CACHE_MAX_CACHED = "-1"
-internal const val DEFAULT_DIT_CACHE_MAX_CONTINUOUS = "-1"
-internal const val DEFAULT_DIT_CACHE_DERIVATIVES = "1"
-internal const val DEFAULT_DIT_CACHE_INTERVAL = "1"
-internal const val DEFAULT_DIT_SPECTRUM_WARMUP = "4"
-internal const val DEFAULT_DIT_SPECTRUM_WINDOW = "2"
-internal const val DEFAULT_DIT_SPECTRUM_M = "3"
-internal const val DEFAULT_DIT_SPECTRUM_W = "0.4"
-internal const val DEFAULT_DIT_SPECTRUM_LAM = "1.0"
-internal const val DEFAULT_DIT_SPECTRUM_FLEX = "0.5"
-internal const val DEFAULT_DIT_SPECTRUM_STOP = "0.9"
+internal const val KEY_DIT_LOW_RAM = "dit_low_ram"
 internal const val KEY_ORIENTATION = "orientation"
 internal const val KEY_CUSTOM_WIDTH = "custom_width"
 internal const val KEY_CUSTOM_HEIGHT = "custom_height"
 internal const val KEY_DENOISING = "denoising"
+internal const val KEY_NANOGPT_IMAGE_MODEL = "nanogpt_image_model"
+internal const val KEY_NANOGPT_SEED = "nanogpt_seed"
+internal const val KEY_NANOGPT_RESOLUTION = "nanogpt_resolution"
+internal const val NANOGPT_DEFAULT_IMAGE_MODEL = "openai/gpt-image-2.5/flare/text-to-image"
 internal const val DEFAULT_STEPS = "8"
 internal const val DEFAULT_CFG = "1"
 internal const val DEFAULT_SEED = "0"
@@ -503,7 +493,8 @@ internal fun loadAuraModelSettings(
     return current.copy(
         selectedModelPath = model.file.path,
         loras = loras,
-        promptPrefix = preferences.getString("$prefix.$KEY_PROMPT_PREFIX", "") ?: "",
+        promptPrefix = preferences.getString("$prefix.$KEY_PROMPT_PREFIX", null)?.takeIf(String::isNotBlank)
+            ?: preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty(),
         steps = preferences.getString("$prefix.$KEY_STEPS", DEFAULT_STEPS) ?: DEFAULT_STEPS,
         cfg = preferences.getString("$prefix.$KEY_CFG", DEFAULT_CFG) ?: DEFAULT_CFG,
         guidance = preferences.getString("$prefix.$KEY_DISTILLED_GUIDANCE", DEFAULT_DISTILLED_GUIDANCE) ?: DEFAULT_DISTILLED_GUIDANCE,
@@ -517,28 +508,9 @@ internal fun loadAuraModelSettings(
         seed = preferences.getString("$prefix.$KEY_SEED", DEFAULT_SEED) ?: DEFAULT_SEED,
         seedLocked = preferences.getBoolean("$prefix.$KEY_SEED_LOCKED", false),
         vPred = preferences.getBoolean("$prefix.$KEY_V_PRED", SdModel.hasVPredMarker(model.file.path)),
+        ditLowRam = preferences.getBoolean("$prefix.$KEY_DIT_LOW_RAM", preferences.getBoolean(KEY_DIT_LOW_RAM, false)),
         ditCacheMode = DitCacheMode.fromName(preferences.getString("$prefix.$KEY_DIT_CACHE_MODE", DitCacheMode.DISABLED.name)).name,
         ditPower = DitPower.fromName(preferences.getString("$prefix.$KEY_DIT_POWER", DitPower.MAX.name)).name,
-        ditEasycacheThreshold = preferences.getString("$prefix.$KEY_DIT_EASYCACHE_THRESHOLD", DEFAULT_DIT_EASYCACHE_THRESHOLD) ?: DEFAULT_DIT_EASYCACHE_THRESHOLD,
-        ditEasycacheStart = preferences.getString("$prefix.$KEY_DIT_EASYCACHE_START", DEFAULT_DIT_EASYCACHE_START) ?: DEFAULT_DIT_EASYCACHE_START,
-        ditEasycacheEnd = preferences.getString("$prefix.$KEY_DIT_EASYCACHE_END", DEFAULT_DIT_EASYCACHE_END) ?: DEFAULT_DIT_EASYCACHE_END,
-        ditCacheThreshold = preferences.getString("$prefix.$KEY_DIT_CACHE_THRESHOLD", DEFAULT_DIT_CACHE_THRESHOLD) ?: DEFAULT_DIT_CACHE_THRESHOLD,
-        ditCacheWarmup = preferences.getString("$prefix.$KEY_DIT_CACHE_WARMUP", DEFAULT_DIT_CACHE_WARMUP) ?: DEFAULT_DIT_CACHE_WARMUP,
-        ditCacheFn = preferences.getString("$prefix.$KEY_DIT_CACHE_FN", DEFAULT_DIT_CACHE_FN) ?: DEFAULT_DIT_CACHE_FN,
-        ditCacheBn = preferences.getString("$prefix.$KEY_DIT_CACHE_BN", DEFAULT_DIT_CACHE_BN) ?: DEFAULT_DIT_CACHE_BN,
-        ditCacheMaxCached = preferences.getString("$prefix.$KEY_DIT_CACHE_MAX_CACHED", DEFAULT_DIT_CACHE_MAX_CACHED) ?: DEFAULT_DIT_CACHE_MAX_CACHED,
-        ditCacheMaxContinuous = preferences.getString("$prefix.$KEY_DIT_CACHE_MAX_CONTINUOUS", DEFAULT_DIT_CACHE_MAX_CONTINUOUS) ?: DEFAULT_DIT_CACHE_MAX_CONTINUOUS,
-        ditCacheDerivatives = preferences.getString("$prefix.$KEY_DIT_CACHE_DERIVATIVES", DEFAULT_DIT_CACHE_DERIVATIVES) ?: DEFAULT_DIT_CACHE_DERIVATIVES,
-        ditCacheInterval = preferences.getString("$prefix.$KEY_DIT_CACHE_INTERVAL", DEFAULT_DIT_CACHE_INTERVAL) ?: DEFAULT_DIT_CACHE_INTERVAL,
-        ditCacheScmMask = preferences.getString("$prefix.$KEY_DIT_CACHE_SCM_MASK", "") ?: "",
-        ditCacheScmDynamic = preferences.getBoolean("$prefix.$KEY_DIT_CACHE_SCM_DYNAMIC", true),
-        ditSpectrumWarmup = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_WARMUP", DEFAULT_DIT_SPECTRUM_WARMUP) ?: DEFAULT_DIT_SPECTRUM_WARMUP,
-        ditSpectrumWindow = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_WINDOW", DEFAULT_DIT_SPECTRUM_WINDOW) ?: DEFAULT_DIT_SPECTRUM_WINDOW,
-        ditSpectrumM = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_M", DEFAULT_DIT_SPECTRUM_M) ?: DEFAULT_DIT_SPECTRUM_M,
-        ditSpectrumW = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_W", DEFAULT_DIT_SPECTRUM_W) ?: DEFAULT_DIT_SPECTRUM_W,
-        ditSpectrumLam = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_LAM", DEFAULT_DIT_SPECTRUM_LAM) ?: DEFAULT_DIT_SPECTRUM_LAM,
-        ditSpectrumFlex = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_FLEX", DEFAULT_DIT_SPECTRUM_FLEX) ?: DEFAULT_DIT_SPECTRUM_FLEX,
-        ditSpectrumStop = preferences.getString("$prefix.$KEY_DIT_SPECTRUM_STOP", DEFAULT_DIT_SPECTRUM_STOP) ?: DEFAULT_DIT_SPECTRUM_STOP,
         orientation = orientation,
         customWidth = customW,
         customHeight = customH,
@@ -568,12 +540,10 @@ private fun promptChunkLimit(
 ): Int? {
     if (type == SdModelType.DIT) return 8
     if (runtime == SdRuntimeType.MNN) return null
+    if (File(model, "qnn_context.txt").length() > 0L) return 3
     if (type != SdModelType.SDXL) return 1
     val has154 = File(model, "154.patch").length() > 0L
-    if (
-        File(model, "qnn_context.txt").length() > 0L ||
-        has154 && File(model, "231.patch").length() > 0L
-    ) return 3
+    if (has154 && File(model, "231.patch").length() > 0L) return 3
     return if (has154) 2 else 1
 }
 
@@ -582,6 +552,11 @@ internal data class AuraState(
     val lanAddress: String = "",
     val remote: AuraRemoteSettings = AuraRemoteSettings(),
     val remoteCatalog: WebUiCatalog? = null,
+    val nanogptImageModel: String = "",
+    val nanogptModels: List<NanoGptImageModel> = emptyList(),
+    val nanogptModelsLoading: Boolean = false,
+    val nanogptModelsError: String? = null,
+    val nanogptResolution: String = "",
     val models: List<AuraModel> = emptyList(),
     val loras: List<AuraLora> = emptyList(),
     val selectedModelPath: String? = null,
@@ -607,28 +582,9 @@ internal data class AuraState(
     val seed: String = DEFAULT_SEED,
     val seedLocked: Boolean = false,
     val vPred: Boolean = false,
+    val ditLowRam: Boolean = false,
     val ditCacheMode: String = DitCacheMode.DISABLED.name,
     val ditPower: String = DitPower.MAX.name,
-    val ditEasycacheThreshold: String = DEFAULT_DIT_EASYCACHE_THRESHOLD,
-    val ditEasycacheStart: String = DEFAULT_DIT_EASYCACHE_START,
-    val ditEasycacheEnd: String = DEFAULT_DIT_EASYCACHE_END,
-    val ditCacheThreshold: String = DEFAULT_DIT_CACHE_THRESHOLD,
-    val ditCacheWarmup: String = DEFAULT_DIT_CACHE_WARMUP,
-    val ditCacheFn: String = DEFAULT_DIT_CACHE_FN,
-    val ditCacheBn: String = DEFAULT_DIT_CACHE_BN,
-    val ditCacheMaxCached: String = DEFAULT_DIT_CACHE_MAX_CACHED,
-    val ditCacheMaxContinuous: String = DEFAULT_DIT_CACHE_MAX_CONTINUOUS,
-    val ditCacheDerivatives: String = DEFAULT_DIT_CACHE_DERIVATIVES,
-    val ditCacheInterval: String = DEFAULT_DIT_CACHE_INTERVAL,
-    val ditCacheScmMask: String = "",
-    val ditCacheScmDynamic: Boolean = true,
-    val ditSpectrumWarmup: String = DEFAULT_DIT_SPECTRUM_WARMUP,
-    val ditSpectrumWindow: String = DEFAULT_DIT_SPECTRUM_WINDOW,
-    val ditSpectrumM: String = DEFAULT_DIT_SPECTRUM_M,
-    val ditSpectrumW: String = DEFAULT_DIT_SPECTRUM_W,
-    val ditSpectrumLam: String = DEFAULT_DIT_SPECTRUM_LAM,
-    val ditSpectrumFlex: String = DEFAULT_DIT_SPECTRUM_FLEX,
-    val ditSpectrumStop: String = DEFAULT_DIT_SPECTRUM_STOP,
     val orientation: AuraOrientation = AuraOrientation.SQUARE,
     val customWidth: String = "512",
     val customHeight: String = "512",
@@ -650,6 +606,7 @@ internal data class AuraState(
         AuraEngine.LOCAL -> selectedModel != null
         AuraEngine.WEBUI, AuraEngine.LOCAL_DREAM -> true
         AuraEngine.LAN -> validAuraLanAddress(lanAddress)
+        AuraEngine.NANOGPT -> nanogptImageModel.isNotBlank()
     }
 
     val selectedModel: AuraModel?

@@ -1,13 +1,13 @@
 package com.mrj.fancyai.ui.ustagram
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import com.mrj.fancyai.R
 import com.mrj.fancyai.service.llm.LlmEngineClient
@@ -27,15 +27,15 @@ import com.mrj.fancyai.ui.social.readSocialComments
 import com.mrj.fancyai.ui.social.runSocialCharacterReplies
 import com.mrj.fancyai.ui.social.selectSocialReplyTargets
 import com.mrj.fancyai.util.deleteReferencedImages
-import java.io.File
-import java.util.Locale
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 internal class UstagramController(
     private val app: Context,
@@ -111,43 +111,49 @@ internal class UstagramController(
         }
     }
 
-    fun removeTheme(theme: String) {
-        updateCustomThemes(customThemes - theme)
-        updateDisabledThemes(disabledThemes - theme)
-    }
-
     fun deletePosts(post: UstagramPost? = null) {
         if (busy) return
         sending = true
-        val removed = if (post == null) posts else listOf(post)
         scope.launch {
             try {
-                AutomaticSocialPosts.awaitManualTurn()
-                generationJob?.join()
-                withContext(Dispatchers.IO) {
-                    val folder = File(File(app.filesDir, DIRECTORY), post?.id.orEmpty())
-                    deleteReferencedImages(app, folder)
-                    folder.deleteRecursively()
-                    val preferences = app.getSharedPreferences("ustagram_settings", Context.MODE_PRIVATE)
-                    val draftKeys = if (post == null) {
-                        preferences.all.keys.filter { it.startsWith(KEY_COMMENT_DRAFT_PREFIX) }
-                    } else {
-                        listOf(KEY_COMMENT_DRAFT_PREFIX + post.id)
-                    }
-                    preferences.edit { draftKeys.forEach(::remove) }
-                }
-                removed.forEach { deleteSocialPostMemories(app, DIRECTORY, it.id, it.characterId) }
-                posts = posts.filterNot { post == null || it.id == post.id }
-                commentCounts = commentCounts.filterKeys { post != null && it != post.id }
-                if (post == null || openThread?.id == post.id) {
-                    openThread = null
-                    threadComments = emptyList()
-                }
+                purgePosts(if (post == null) posts else listOf(post), post == null)
                 if (post != null) scope.launch { snackbar.showSnackbar(app.getString(R.string.social_post_deleted)) }
             } finally {
                 sending = false
             }
         }
+    }
+
+    private suspend fun purgePosts(removed: List<UstagramPost>, bulk: Boolean) {
+        AutomaticSocialPosts.awaitManualTurn()
+        generationJob?.join()
+        removed.forEach { deleteSocialPostMemories(app, DIRECTORY, it.id, it.characterId) }
+        withContext(Dispatchers.IO) {
+            removed.forEach { post ->
+                val folder = File(File(app.filesDir, DIRECTORY), post.id)
+                deleteReferencedImages(app, folder)
+                folder.deleteRecursively()
+            }
+            val preferences = app.getSharedPreferences("ustagram_settings", Context.MODE_PRIVATE)
+            val draftKeys = if (bulk) {
+                preferences.all.keys.filter { it.startsWith(KEY_COMMENT_DRAFT_PREFIX) }
+            } else {
+                removed.map { KEY_COMMENT_DRAFT_PREFIX + it.id }
+            }
+            preferences.edit { draftKeys.forEach(::remove) }
+        }
+        val ids = removed.map { it.id }.toSet()
+        posts = posts.filterNot { it.id in ids }
+        commentCounts = commentCounts.filterKeys { it !in ids }
+        if (openThread?.id in ids) {
+            openThread = null
+            threadComments = emptyList()
+        }
+    }
+
+    fun removeTheme(theme: String) {
+        updateCustomThemes(customThemes - theme)
+        updateDisabledThemes(disabledThemes - theme)
     }
 
     fun persistPost(draft: UstagramDraft) {
@@ -302,10 +308,14 @@ internal class UstagramController(
                 val savedComments = withContext(Dispatchers.IO) {
                     readSocialComments(app.filesDir, DIRECTORY, post.id)
                 }
+                val postContext = listOfNotNull(
+                    "Ustagram (Instagram-style photo app) post by ${post.characterName} (${post.authorHandle}), hashtag ${post.theme}:\n${post.caption}",
+                    post.imagePrompt.takeIf(String::isNotBlank)?.let { "Attached photo description:\n$it" },
+                ).joinToString("\n\n")
                 runSocialCharacterReplies(
                     DIRECTORY, targets, savedComments, userComment, latestUserText, settings, active,
                     macros = { character -> MacroBus(app, character, profile) },
-                    post = "Ustagram post by ${post.characterName} (${post.authorHandle}), hashtag ${post.theme}:\n${post.caption}",
+                    post = postContext,
                     thinking = thinking,
                     onCharacter = { character ->
                         replyImageProgress = null

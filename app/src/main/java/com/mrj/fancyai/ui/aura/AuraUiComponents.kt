@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,11 +48,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mrj.fancyai.R
 import com.mrj.fancyai.sd.AuraOrientation
-import com.mrj.fancyai.sd.MnnBackend
-import com.mrj.fancyai.sd.MnnMemoryPolicy
 import com.mrj.fancyai.sd.DitBackend
 import com.mrj.fancyai.sd.DitCacheMode
 import com.mrj.fancyai.sd.DitPower
+import com.mrj.fancyai.sd.MnnBackend
+import com.mrj.fancyai.sd.MnnMemoryPolicy
 import com.mrj.fancyai.sd.SamplerType
 import com.mrj.fancyai.sd.Schedule
 import com.mrj.fancyai.sd.SdModelType
@@ -187,7 +188,16 @@ internal fun ValueSlider(
             Spacer(Modifier.weight(1f))
             Text(valueText, style = MaterialTheme.typography.labelMedium, color = Accent)
         }
-        Slider(value = value, onValueChange = onValueChange, valueRange = range, enabled = enabled)
+        val sliderState = remember(range) { SliderState(value = value, trackRange = range) }
+        sliderState.value = value
+        Slider(
+            state = sliderState,
+            onValueChange = {
+                sliderState.value = it
+                onValueChange(it)
+            },
+            enabled = enabled,
+        )
     }
 }
 
@@ -259,6 +269,8 @@ internal fun SamplerType.label(): Int = when (this) {
     SamplerType.DDIM -> R.string.aura_sampler_ddim
     SamplerType.LCM -> R.string.aura_sampler_lcm
     SamplerType.ER_SDE -> R.string.aura_sampler_er_sde
+    SamplerType.EULER_CFG_PP -> R.string.aura_sampler_euler_cfg_pp
+    SamplerType.EULER_A_CFG_PP -> R.string.aura_sampler_euler_a_cfg_pp
 }
 
 internal fun Schedule.label(): Int = when (this) {
@@ -269,6 +281,9 @@ internal fun Schedule.label(): Int = when (this) {
     Schedule.SIMPLE -> R.string.aura_schedule_simple
     Schedule.DDIM_UNIFORM -> R.string.aura_schedule_ddim_uniform
     Schedule.BETA -> R.string.aura_schedule_beta
+    Schedule.AYS -> R.string.aura_schedule_ays
+    Schedule.GITS -> R.string.aura_schedule_gits
+    Schedule.BONG_TANGENT -> R.string.aura_schedule_bong_tangent
 }
 
 internal fun AuraOrientation.label(): Int = when (this) {

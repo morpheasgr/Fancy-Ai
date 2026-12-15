@@ -21,11 +21,11 @@ import com.mrj.fancyai.ui.aura.deleteAuraResult
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.characters.availableCharacters
 import com.mrj.fancyai.ui.characters.parseCharacterDraft
-import com.mrj.fancyai.ui.characters.toCard
 import com.mrj.fancyai.ui.characters.saveGeneratedCharacter
+import com.mrj.fancyai.ui.characters.toCard
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
-import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -138,11 +138,11 @@ internal class BinderController(
             macros = MacroBus(app, character = null, profile = null),
             message = "Create a Binder dating match.",
             instructions = listOf(
-                "Binder is a dating app. Create a distinct adult stranger bio; they do not know the reader. Do not address or personalize to the user.",
+                "Binder is a dating app. Create a distinct adult stranger bio; they do not know the reader. Do not address or personalize to the user. The name must not match any name in Names already used.",
                 "Output plain-text fields, no preface or markdown:\n" +
                     "name: Full name only\n" +
                     "handle: Social handle starting with @\n" +
-                    "description: Dating bio in 2-3 sentences; refer to the character using {{char}}.\n" +
+                    "description: Character background and dating bio in 2-3 sentences; refer to the character only as the literal token {{char}} in third person, never the actual name, and name Binder if mentioning the dating app, never 'this app'.\n" +
                     "appearance: Visual tags for skin, eyes, hair, features, build.\n\n" +
                     "End with:\n\n" +
                     "<scene_prompt>{{char.appearance}}, [scene detail], [outfit], [location], [action], [POV angle]</scene_prompt>",
@@ -175,7 +175,7 @@ internal class BinderController(
                     settled.style.key.takeUnless { draft.appearance.contains(it, ignoreCase = true) },
                     draft.appearance,
                 ).filter { !it.isNullOrBlank() }.joinToString(", "),
-                scene = "Matched on dating app",
+                scene = "Matched on Binder, a dating app",
                 firstMessage = "",
             )
         }

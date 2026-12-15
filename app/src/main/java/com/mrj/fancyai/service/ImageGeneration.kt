@@ -4,10 +4,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import com.mrj.fancyai.sd.DitBackend
+import com.mrj.fancyai.sd.DitDiffusion
+import com.mrj.fancyai.sd.DitPower
 import com.mrj.fancyai.sd.MnnBackend
 import com.mrj.fancyai.sd.MnnMemoryPolicy
-import com.mrj.fancyai.sd.DitBackend
-import com.mrj.fancyai.sd.DitPower
 import com.mrj.fancyai.sd.SamplerType
 import com.mrj.fancyai.sd.Schedule
 import com.mrj.fancyai.sd.SdEngine
@@ -44,8 +45,8 @@ internal suspend fun ImageService.generateImage(
     backend: String,
     memoryPolicy: String,
     ditCacheMode: String,
-    ditCacheOption: String,
     ditPower: String,
+    ditLowRam: Boolean,
     guidance: Float = 3.5f,
     maskPath: String = "",
     referenceImagePaths: List<String> = emptyList(),
@@ -102,7 +103,7 @@ internal suspend fun ImageService.generateImage(
                 "backend=${if (packageType.model == SdModelType.DIT) selectedDitBackend else selectedBackend} memoryPolicy=$policy",
         )
         when (engine) {
-            ditEngine -> check(ditEngine.ensureLoaded(model.path, width, height, ditBackend = selectedDitBackend, ditPower = DitPower.fromName(ditPower))) {
+            ditEngine -> check(ditEngine.ensureLoaded(model.path, width, height, ditBackend = selectedDitBackend, ditPower = DitPower.fromName(ditPower), ditLowRam = ditLowRam)) {
                 "DiT model load failed."
             }
             mnnSdxl -> check(mnnSdxl.ensureLoaded(model.path, 1024, 1024, policy, selectedBackend)) {
@@ -126,12 +127,12 @@ internal suspend fun ImageService.generateImage(
         currentCoroutineContext().ensureActive()
         val rendered = engine?.generate(
             prompt, negativePrompt, steps, cfg, seed, source, denoising,
-            selectedSampler, selectedSchedule, vPred, ditCacheMode, ditCacheOption,
+            selectedSampler, selectedSchedule, vPred, ditCacheMode,
             guidance, maskBitmap, refBitmaps.takeIf { it.isNotEmpty() }?.toTypedArray(),
             onProgress, onPreview, loraPaths, loraStrengths,
         ) ?: qnnSdxl.generate(
             prompt, negativePrompt, steps, cfg, seed, source, denoising,
-            selectedSampler, selectedSchedule, vPred, onProgress,
+            selectedSampler, selectedSchedule, vPred, onProgress, onPreview,
         )
         return rendered.writeImageOutput(
             output, 90, "Generated image could not be saved.",
@@ -142,6 +143,56 @@ internal suspend fun ImageService.generateImage(
         maskBitmap?.recycle()
         refBitmaps.forEach { it.recycle() }
     }
+}
+
+internal suspend fun ImageService.calibrateImatrix(
+    modelDir: String,
+    width: Int,
+    height: Int,
+    steps: Int,
+    prompt: String,
+    outFile: String,
+    onProgress: (Int) -> Unit,
+) {
+    val model = privateInput(File(filesDir, "sd_models"), modelDir)
+    val packageType = SdModel.packageType(model)
+    check(packageType.model == SdModelType.DIT) { "Imatrix calibration requires a DiT model." }
+    val target = File(outFile)
+    check(target.canonicalFile.path.startsWith(filesDir.canonicalFile.path + File.separator)) {
+        "Imatrix output is outside private storage."
+    }
+
+    listOf(qnnSd15, mnnSd15, mnnSdxl).forEach { it.unload() }
+    qnnSdxl.unload()
+    currentCoroutineContext().ensureActive()
+    check(ditEngine.ensureLoaded(model.path, width, height, ditBackend = DitBackend.AUTOMATIC, ditLowRam = true)) {
+        "DiT model load failed."
+    }
+    currentCoroutineContext().ensureActive()
+    check(DitDiffusion.nativeImatrixStart()) {
+        DitDiffusion.nativeLastError().ifEmpty { "Failed to start imatrix collection." }
+    }
+    var saved: Boolean
+    try {
+        onProgress(20)
+        val bitmap = ditEngine.generate(
+            prompt = prompt,
+            negative = "",
+            steps = steps,
+            cfg = 1f,
+            seed = 0L,
+            sampler = SamplerType.EULER,
+            schedule = Schedule.BETA,
+            onProgress = onProgress,
+        )
+        bitmap.recycle()
+        onProgress(90)
+        saved = DitDiffusion.nativeImatrixSave(outFile)
+    } catch (failure: Throwable) {
+        runCatching { DitDiffusion.nativeImatrixSave("") }
+        throw failure
+    }
+    check(saved) { DitDiffusion.nativeLastError().ifEmpty { "Failed to save imatrix." } }
 }
 
 internal suspend fun Bitmap.writeImageOutput(
@@ -213,14 +264,14 @@ internal suspend fun ImageService.upscaleImage(
         )
 
         val upscaledBitmap = withContext(Dispatchers.Default) {
-            com.mrj.fancyai.sd.DitDiffusion.nativeUpscale(
+            DitDiffusion.nativeUpscale(
                 esrganPath = modelFile.absolutePath,
                 input = rgbBitmap,
                 upscaleFactor = 0,
                 tileSize = 256,
                 backend = "default",
             )
-        } ?: error(com.mrj.fancyai.sd.DitDiffusion.nativeLastError().ifEmpty { "ESRGAN upscaling failed" })
+        } ?: error(DitDiffusion.nativeLastError().ifEmpty { "ESRGAN upscaling failed" })
 
         onProgress(85)
         currentCoroutineContext().ensureActive()

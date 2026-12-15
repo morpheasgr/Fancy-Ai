@@ -7,6 +7,7 @@
 #include "../../image/src/main/cpp/sd/DitEngine.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -19,6 +20,7 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "DitEngine", __VA_ARGS__)
 #include "src/stable-diffusion.cpp/ggml/include/ggml-backend.h"
 #include "src/stable-diffusion.cpp/include/stable-diffusion.h"
+#include "src/stable-diffusion.cpp/src/runtime/imatrix.h"
 
 namespace {
 
@@ -27,13 +29,14 @@ namespace {
 // that is currently running. Generations are serialized by g_gen_mutex, which
 // makes "currently running" unambiguous.
 std::mutex g_gen_mutex;
+std::mutex g_cancel_mutex;
 
 struct ActiveGeneration {
   dit_progress_cb progress = nullptr;
   dit_preview_cb preview = nullptr;
   void *user_data = nullptr;
   dit_ctx *ctx = nullptr;
-  bool cancelled = false;
+  std::atomic<bool> cancelled{false};
   bool sampling = true;
   int sampling_steps = 0;
 };
@@ -96,10 +99,14 @@ void forward_log(enum sd_log_level_t level, const char *text, void *) {
 }
 
 void forward_progress(int step, int steps, float time, void *) {
+  if (g_active.cancelled.load(std::memory_order_acquire)) {
+    if (g_active.ctx && g_active.ctx->sd) sd_cancel_generation(g_active.ctx->sd, SD_CANCEL_ALL);
+    return;
+  }
   if (!g_active.progress) return;
   const int routed_steps = (steps > 0) ? steps : g_active.sampling_steps;
   if (!g_active.progress(step, routed_steps, time, g_active.user_data)) {
-    g_active.cancelled = true;
+    g_active.cancelled.store(true, std::memory_order_release);
     if (g_active.ctx && g_active.ctx->sd) sd_cancel_generation(g_active.ctx->sd, SD_CANCEL_ALL);
   }
 }
@@ -164,6 +171,7 @@ dit_ctx *engine_create(const dit_ctx_params *params) {
     sd_params.tae_preview_only = true;
   }
   sd_params.n_threads = params->n_threads > 0 ? params->n_threads : 4;
+  setenv("SD_MMAP_FLAGS", "sequential,dontneed", 0);
   sd_params.enable_mmap = true;
   sd_params.flash_attn = params->flash_attn;
   sd_params.diffusion_flash_attn = params->flash_attn;
@@ -207,11 +215,7 @@ void engine_destroy(dit_ctx *ctx) {
   delete ctx;
 }
 
-// Step caching is configured identically for image and video generation.
-// scm_mask stores a pointer into its own buffer, so the caller keeps it
-// alive until the generation using it has finished.
-void applyCacheOptions(const char *cache_mode, const char *cache_option,
-                       sd_cache_params_t &cache, std::string &scm_mask_storage) {
+void applyCacheMode(const char *cache_mode, sd_cache_params_t &cache) {
   if (cache_mode && cache_mode[0]) {
     std::string mode(cache_mode);
     std::transform(mode.begin(), mode.end(), mode.begin(), ::tolower);
@@ -233,104 +237,6 @@ void applyCacheOptions(const char *cache_mode, const char *cache_option,
 
     if (cache.mode != SD_CACHE_DISABLED) {
       cache.reuse_threshold = (cache.mode == SD_CACHE_EASYCACHE) ? 0.2f : 1.0f;
-      if (cache_option && cache_option[0]) {
-        const std::string opts(cache_option);
-        std::string last_key;
-        size_t pos = 0;
-        while (pos < opts.size()) {
-          const size_t comma = opts.find(',', pos);
-          const std::string item =
-              opts.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
-          pos = (comma == std::string::npos) ? opts.size() : comma + 1;
-          if (item.empty()) continue;
-          const size_t eq = item.find('=');
-          if (eq == std::string::npos) {
-            if (last_key == "scm_mask") {
-              if (!scm_mask_storage.empty()) scm_mask_storage += ',';
-              scm_mask_storage += item;
-              cache.scm_mask = scm_mask_storage.c_str();
-            }
-            continue;
-          }
-          std::string key = item.substr(0, eq);
-          const std::string val = item.substr(eq + 1);
-          std::transform(key.begin(), key.end(), key.begin(), ::tolower);
-          last_key = key;
-          if (val.empty()) continue;
-
-          char *end_ptr = nullptr;
-          if (key == "threshold") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) {
-              cache.reuse_threshold = v;
-              cache.residual_diff_threshold = v;
-            }
-          } else if (key == "start") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.start_percent = v;
-          } else if (key == "end") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.end_percent = v;
-          } else if (key == "decay") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.error_decay_rate = v;
-          } else if (key == "relative") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.use_relative_threshold = (v != 0);
-          } else if (key == "reset") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.reset_error_on_compute = (v != 0);
-          } else if (key == "fn") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.Fn_compute_blocks = static_cast<int>(v);
-          } else if (key == "bn") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.Bn_compute_blocks = static_cast<int>(v);
-          } else if (key == "warmup") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) {
-              cache.max_warmup_steps = static_cast<int>(v);
-              cache.spectrum_warmup_steps = static_cast<int>(v);
-            }
-          } else if (key == "max_cached") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.max_cached_steps = static_cast<int>(v);
-          } else if (key == "max_continuous") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.max_continuous_cached_steps = static_cast<int>(v);
-          } else if (key == "derivatives" || key == "n_derivatives") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.taylorseer_n_derivatives = static_cast<int>(v);
-          } else if (key == "interval" || key == "skip_interval") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.taylorseer_skip_interval = static_cast<int>(v);
-          } else if (key == "scm_dynamic") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.scm_policy_dynamic = (v != 0);
-          } else if (key == "scm_mask") {
-            scm_mask_storage = val;
-            cache.scm_mask = scm_mask_storage.c_str();
-          } else if (key == "w") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.spectrum_w = v;
-          } else if (key == "m") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.spectrum_m = static_cast<int>(v);
-          } else if (key == "lam") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.spectrum_lam = v;
-          } else if (key == "window") {
-            const long v = std::strtol(val.c_str(), &end_ptr, 10);
-            if (end_ptr != val.c_str()) cache.spectrum_window_size = static_cast<int>(v);
-          } else if (key == "flex") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.spectrum_flex_window = v;
-          } else if (key == "stop") {
-            const float v = std::strtof(val.c_str(), &end_ptr);
-            if (end_ptr != val.c_str()) cache.spectrum_stop_percent = v;
-          }
-        }
-      }
     }
   }
 }
@@ -433,8 +339,7 @@ bool engine_generate(dit_ctx *ctx, const dit_gen_params *params, dit_progress_cb
     gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;
   }
 
-  std::string scm_mask_storage;
-  applyCacheOptions(params->cache_mode, params->cache_option, gen.cache, scm_mask_storage);
+  applyCacheMode(params->cache_mode, gen.cache);
 
   int sampling_steps = std::max(1, params->steps);
   if (gen.init_image.data && gen.strength < 1.0f) {
@@ -442,8 +347,16 @@ bool engine_generate(dit_ctx *ctx, const dit_gen_params *params, dit_progress_cb
     const int t_enc = static_cast<int>(params->steps * gen.strength);
     sampling_steps = std::clamp(t_enc + 1, 1, std::max(1, params->steps));
   }
-  g_active = ActiveGeneration{progress, preview, user_data, ctx, false, true,
-                              sampling_steps};
+  {
+    std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
+    g_active.progress = progress;
+    g_active.preview = preview;
+    g_active.user_data = user_data;
+    g_active.ctx = ctx;
+    g_active.cancelled.store(false, std::memory_order_release);
+    g_active.sampling = true;
+    g_active.sampling_steps = sampling_steps;
+  }
   sd_set_progress_callback(progress ? forward_progress : nullptr, nullptr);
   if (preview && ctx->preview_interval > 0) {
     sd_set_preview_callback(forward_preview,
@@ -460,8 +373,18 @@ bool engine_generate(dit_ctx *ctx, const dit_gen_params *params, dit_progress_cb
 
   sd_set_progress_callback(nullptr, nullptr);
   sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
-  const bool cancelled = g_active.cancelled;
-  g_active = ActiveGeneration{};
+  bool cancelled = false;
+  {
+    std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
+    cancelled = g_active.cancelled.load(std::memory_order_acquire);
+    g_active.progress = nullptr;
+    g_active.preview = nullptr;
+    g_active.user_data = nullptr;
+    g_active.ctx = nullptr;
+    g_active.cancelled.store(false, std::memory_order_release);
+    g_active.sampling = true;
+    g_active.sampling_steps = 0;
+  }
   // Clear the sticky cancel flag so the context stays usable afterwards.
   if (cancelled) sd_cancel_generation(ctx->sd, SD_CANCEL_RESET);
 
@@ -494,6 +417,15 @@ bool engine_generate(dit_ctx *ctx, const dit_gen_params *params, dit_progress_cb
   return true;
 }
 
+void engine_cancel(dit_ctx *ctx) {
+  std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
+  g_active.cancelled.store(true, std::memory_order_release);
+  dit_ctx *target = ctx ? ctx : g_active.ctx;
+  if (target && target->sd) {
+    sd_cancel_generation(target->sd, SD_CANCEL_ALL);
+  }
+}
+
 void engine_free_image(uint8_t *pixels) { free(pixels); }
 
 const char *engine_last_error(const dit_ctx *ctx) {
@@ -522,10 +454,32 @@ bool engine_has_device(const char *name) {
 }
 
 bool engine_convert_model(const char *input_path, const char *vae_path,
-                          const char *output_path, int output_type) {
+                          const char *output_path, int output_type,
+                          const char *tensor_type_rules, const char *imatrix_path) {
   if (!input_path || !output_path) return false;
+  if (imatrix_path && imatrix_path[0]) {
+    if (!load_imatrix(imatrix_path)) {
+      g_create_error = "failed to load imatrix file: " + std::string(imatrix_path);
+      return false;
+    }
+  }
   return convert(input_path, vae_path, output_path,
-                 static_cast<sd_type_t>(output_type), "", false);
+                 static_cast<sd_type_t>(output_type),
+                 tensor_type_rules ? tensor_type_rules : "", false);
+}
+
+bool engine_imatrix_begin(void) {
+  get_imatrix_collector().reset();
+  enable_imatrix_collection();
+  return true;
+}
+
+bool engine_imatrix_end(const char *out_path) {
+  disable_imatrix_collection();
+  if (out_path && out_path[0]) {
+    save_imatrix(out_path);
+  }
+  return true;
 }
 
 bool engine_upscale(const char *esrgan_path, const uint8_t *in_rgb, int in_width, int in_height,
@@ -590,12 +544,15 @@ const dit_engine_api g_api = {
     engine_create,
     engine_destroy,
     engine_generate,
+    engine_cancel,
     engine_free_image,
     engine_last_error,
     engine_set_log_callback,
     engine_set_preview_interval,
     engine_has_device,
     engine_convert_model,
+    engine_imatrix_begin,
+    engine_imatrix_end,
     engine_upscale,
 };
 

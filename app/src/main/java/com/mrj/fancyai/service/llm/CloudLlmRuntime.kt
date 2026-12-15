@@ -4,7 +4,7 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.Base64
 import com.mrj.fancyai.util.AppLog
-import com.mrj.fancyai.util.PrivateHttp.decodeLocalRoute
+import com.mrj.fancyai.util.PrivateHttp
 import com.mrj.fancyai.util.PrivateHttp.requiredBaseUrl
 import com.mrj.fancyai.util.PrivateHttp.routePrivateHttp
 import kotlinx.coroutines.CancellationException
@@ -22,16 +22,17 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
-import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
@@ -42,6 +43,7 @@ import java.util.concurrent.atomic.AtomicReference
 internal data class CloudLlmDelta(
     val text: String = "",
     val reasoning: String = "",
+    val toolCall: String = "",
 )
 
 internal data class CloudModelInfo(
@@ -58,12 +60,9 @@ internal data class CloudModelInfo(
 /** One OpenAI-compatible HTTP path for DeepInfra, OpenRouter, and user-supplied endpoints. */
 internal class CloudLlmRuntime {
     private val activeCall = AtomicReference<Call?>()
-    private val client = OkHttpClient.Builder()
-        .dns { hostname ->
-            decodeLocalRoute(hostname)?.let(::listOf) ?: Dns.SYSTEM.lookup(hostname)
-        }
+    private val client = PrivateHttp.apiClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(300, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
@@ -84,6 +83,7 @@ internal class CloudLlmRuntime {
         }
         val started = SystemClock.elapsedRealtime()
         AppLog.write(android.util.Log.INFO, "CloudLLM", "Generation started provider=${config.cloudProvider} history=${config.history.size} thinking=$thinking")
+        var decodedRef: StreamResponse? = null
         try {
             call.execute().use { response ->
                 AppLog.write(android.util.Log.INFO, "CloudLLM", "HTTP status=${response.code}")
@@ -92,7 +92,7 @@ internal class CloudLlmRuntime {
                     throw httpFailure(response.code, detail)
                 }
                 val source = response.body.source()
-                val decoded = StreamResponse(started)
+                val decoded = StreamResponse(started).also { decodedRef = it }
                 while (!source.exhausted()) {
                     currentCoroutineContext().ensureActive()
                     val line = source.readUtf8Line() ?: break
@@ -105,6 +105,7 @@ internal class CloudLlmRuntime {
                 emit(decoded.finish())
             }
         } catch (failure: IOException) {
+            decodedRef?.finish()?.takeIf { it.text.isNotEmpty() || it.reasoning.isNotEmpty() || it.toolCall.isNotEmpty() }?.let { delta -> emit(delta) }
             if (call.isCanceled()) {
                 AppLog.write(android.util.Log.INFO, "CloudLLM", "Generation cancelled")
                 throw CancellationException("Cloud generation cancelled").also { it.initCause(failure) }
@@ -134,6 +135,12 @@ internal class CloudLlmRuntime {
         private var completionTokens = 0
         private val pendingText = StringBuilder()
         private var inlineReasoning = false
+        private class ToolCallAcc(
+            var id: String = "",
+            var name: String = "",
+            val arguments: StringBuilder = StringBuilder(),
+        )
+        private val accumulatedToolCalls = mutableListOf<ToolCallAcc>()
 
         fun accept(data: String): CloudLlmDelta? {
             val frame = runCatching { Json.parseToJsonElement(data).jsonObject }
@@ -154,8 +161,83 @@ internal class CloudLlmRuntime {
                 promptTokens = usage.intFieldOrNull("prompt_tokens") ?: promptTokens
                 completionTokens = usage.intFieldOrNull("completion_tokens") ?: completionTokens
             }
-            val choice = (frame["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
-            val delta = (choice["delta"] as? JsonObject) ?: return null
+            val choice = ((frame["choices"] as? JsonArray)?.firstOrNull() as? JsonObject) ?: return null
+            val delta = (choice["delta"] as? JsonObject) ?: (choice["message"] as? JsonObject) ?: return null
+            val toolCalls = (delta["tool_calls"] as? JsonArray)
+                ?: ((choice["message"] as? JsonObject)?.get("tool_calls") as? JsonArray)
+            toolCalls?.forEach { item ->
+                val callObj = item as? JsonObject ?: return@forEach
+                val explicitIdx = (callObj["index"] as? JsonPrimitive)?.intOrNull
+                val explicitId = (callObj["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() }
+                val function = callObj["function"] as? JsonObject
+                val incomingName = (function?.get("name") as? JsonPrimitive)?.contentOrNull
+                    ?: (callObj["name"] as? JsonPrimitive)?.contentOrNull
+
+                val call: ToolCallAcc = when {
+                    explicitIdx != null -> {
+                        while (accumulatedToolCalls.size <= explicitIdx) {
+                            accumulatedToolCalls.add(ToolCallAcc())
+                        }
+                        accumulatedToolCalls[explicitIdx]
+                    }
+                    explicitId != null && accumulatedToolCalls.any { it.id == explicitId } -> {
+                        accumulatedToolCalls.first { it.id == explicitId }
+                    }
+                    accumulatedToolCalls.isEmpty() -> {
+                        ToolCallAcc().also { accumulatedToolCalls.add(it) }
+                    }
+                    !incomingName.isNullOrEmpty() && accumulatedToolCalls.last().name.isNotEmpty() &&
+                        accumulatedToolCalls.last().name != incomingName && accumulatedToolCalls.last().arguments.isNotEmpty() -> {
+                        ToolCallAcc().also { accumulatedToolCalls.add(it) }
+                    }
+                    else -> {
+                        accumulatedToolCalls.last()
+                    }
+                }
+
+                if (explicitId != null && call.id.isEmpty()) {
+                    call.id = explicitId
+                }
+                if (!incomingName.isNullOrEmpty()) {
+                    if (call.name.isEmpty()) {
+                        call.name = incomingName
+                    } else if (call.name != incomingName && !call.name.contains(incomingName)) {
+                        call.name += incomingName
+                    }
+                }
+                val rawArgs = function?.get("arguments")
+                    ?: callObj["arguments"]
+                    ?: callObj["args"]
+                    ?: function?.get("input")
+                when (rawArgs) {
+                    is JsonPrimitive -> rawArgs.contentOrNull?.let { call.arguments.append(it) }
+                    is JsonObject -> {
+                        if (call.arguments.isEmpty()) call.arguments.append(rawArgs.toString())
+                        else call.arguments.clear().append(rawArgs.toString())
+                    }
+                    else -> Unit
+                }
+            }
+
+            val funcCallObj = (delta["function_call"] as? JsonObject)
+                ?: ((choice["message"] as? JsonObject)?.get("function_call") as? JsonObject)
+            if (funcCallObj != null) {
+                if (accumulatedToolCalls.isEmpty()) accumulatedToolCalls.add(ToolCallAcc())
+                val call = accumulatedToolCalls.last()
+                (funcCallObj["name"] as? JsonPrimitive)?.contentOrNull?.let { incomingName ->
+                    if (call.name.isEmpty()) call.name = incomingName
+                    else if (call.name != incomingName && !call.name.contains(incomingName)) call.name += incomingName
+                }
+                when (val rawArgs = funcCallObj["arguments"]) {
+                    is JsonPrimitive -> rawArgs.contentOrNull?.let { call.arguments.append(it) }
+                    is JsonObject -> {
+                        if (call.arguments.isEmpty()) call.arguments.append(rawArgs.toString())
+                        else call.arguments.clear().append(rawArgs.toString())
+                    }
+                    else -> Unit
+                }
+            }
+
             pendingText.append(contentText(delta["content"]) + contentText(delta["refusal"]))
             val text = StringBuilder()
             val reasoning = StringBuilder(reasoningText(delta))
@@ -178,8 +260,25 @@ internal class CloudLlmRuntime {
 
         fun finish(): CloudLlmDelta {
             AppLog.write(android.util.Log.INFO, "CloudLLM", "Stream ended textChars=$textCharacters reasoningChars=$reasoningCharacters usagePrompt=$promptTokens usageCompletion=$completionTokens elapsedMs=${SystemClock.elapsedRealtime() - started}")
-            return if (inlineReasoning) CloudLlmDelta(reasoning = pendingText.toString())
-            else CloudLlmDelta(text = pendingText.toString())
+            val toolCallJson = if (accumulatedToolCalls.isNotEmpty()) {
+                val validCalls = accumulatedToolCalls.filter { it.name.isNotBlank() }
+                if (validCalls.isNotEmpty()) {
+                    buildJsonArray {
+                        validCalls.forEach { call ->
+                            val args = call.arguments.toString().trim().ifEmpty { "{}" }
+                            add(
+                                buildJsonObject {
+                                    put("id", call.id.ifEmpty { "call_${SystemClock.elapsedRealtime()}" })
+                                    put("name", call.name)
+                                    put("arguments", args)
+                                },
+                            )
+                        }
+                    }.toString()
+                } else ""
+            } else ""
+            return if (inlineReasoning) CloudLlmDelta(reasoning = pendingText.toString(), toolCall = toolCallJson)
+            else CloudLlmDelta(text = pendingText.toString(), toolCall = toolCallJson)
         }
     }
 
@@ -200,7 +299,7 @@ internal class CloudLlmRuntime {
             temperature = 1f,
             topK = 64,
             topP = 0.95f,
-            maxOutputTokens = 128,
+            maxOutputTokens = 0,
             repetitionPenalty = 1f,
             presencePenalty = 0f,
             frequencyPenalty = 0f,
@@ -246,6 +345,11 @@ internal class CloudLlmRuntime {
         private const val OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"
         private const val OPENROUTER_REFERER = "https://fancyai-os.com"
         private const val OPENROUTER_TITLE = "Fancy AI"
+        private const val NANOGPT_CHAT = "https://api.nano-gpt.com/api/v1/chat/completions"
+        private const val NANOGPT_MODELS = "https://api.nano-gpt.com/api/v1/models?detailed=true"
+        private const val KILO_CHAT = "https://api.kilo.ai/api/gateway/chat/completions"
+        private const val KILO_MODELS = "https://api.kilo.ai/api/gateway/models"
+        private const val POLLINATIONS_CHAT = "https://text.pollinations.ai/openai/chat/completions"
         private const val SSE_DATA_PREFIX = "data:"
         private const val SSE_DONE = "[DONE]"
         private const val MAX_ERROR_CHARS = 600
@@ -267,9 +371,9 @@ internal class CloudLlmRuntime {
             provider: CloudProvider,
             reported: Set<String>? = null,
         ): Set<String> = when (provider) {
-            CloudProvider.DEEPINFRA -> DEEPINFRA_GENERATION_FIELDS
+            CloudProvider.DEEPINFRA, CloudProvider.NANOGPT -> DEEPINFRA_GENERATION_FIELDS
             CloudProvider.OPENROUTER -> reported.orEmpty().intersect(GENERATION_FIELDS)
-            CloudProvider.CUSTOM -> PORTABLE_GENERATION_FIELDS
+            CloudProvider.CUSTOM, CloudProvider.HARNESS -> PORTABLE_GENERATION_FIELDS + "tools"
         }
 
         internal fun modelInfos(body: String, provider: CloudProvider): List<CloudModelInfo> {
@@ -281,7 +385,7 @@ internal class CloudLlmRuntime {
                     ?.takeIf { it is JsonArray }?.jsonArray
                 else -> null
             } ?: throw LlmEngineException(LlmError.NETWORK, "Invalid model list")
-            return models.asSequence()
+            val list = models.asSequence()
                 .mapNotNull { item ->
                     (item as? JsonObject)?.let { model ->
                         if (!isChatModel(model, provider)) return@mapNotNull null
@@ -300,8 +404,9 @@ internal class CloudLlmRuntime {
                                     ?.toSet()
                                     .orEmpty(),
                                 contextLength = when (provider) {
-                                    CloudProvider.OPENROUTER -> model.intFieldOrNull("context_length")
+                                    CloudProvider.OPENROUTER, CloudProvider.NANOGPT -> model.intFieldOrNull("context_length")
                                     CloudProvider.DEEPINFRA -> metadata?.intFieldOrNull("context_length")
+                                    CloudProvider.HARNESS -> model.intFieldOrNull("context_length") ?: 128000
                                     CloudProvider.CUSTOM -> null
                                 },
                                 priceInput = inputPrice,
@@ -312,7 +417,17 @@ internal class CloudLlmRuntime {
                 }
                 .distinctBy(CloudModelInfo::id)
                 .sortedBy(CloudModelInfo::id)
-                .toList()
+                .toMutableList()
+
+            if (provider == CloudProvider.HARNESS) {
+                if (list.none { it.id == "kilo-auto/free" }) {
+                    list.add(0, CloudModelInfo("kilo-auto/free", supportedParameters = setOf("max_tokens", "temperature", "tools"), contextLength = 256000, priceInput = 0.0, priceOutput = 0.0))
+                }
+                if (list.none { it.id == "openai-fast" }) {
+                    list.add(CloudModelInfo("openai-fast", supportedParameters = setOf("max_tokens", "temperature", "tools"), contextLength = 32000, priceInput = 0.0, priceOutput = 0.0))
+                }
+            }
+            return list.distinctBy(CloudModelInfo::id)
         }
 
         private fun parseVisionSupport(model: JsonObject, metadata: JsonObject?, provider: CloudProvider): Boolean =
@@ -320,9 +435,13 @@ internal class CloudLlmRuntime {
                 CloudProvider.OPENROUTER -> model["architecture"]?.takeIf { it is JsonObject }
                     ?.jsonObject?.get("input_modalities")?.takeIf { it is JsonArray }
                     ?.jsonArray?.contains(JsonPrimitive("image")) == true
+                CloudProvider.NANOGPT -> ((model["capabilities"] as? JsonObject)?.get("vision") as? JsonPrimitive)?.booleanOrNull == true ||
+                    (model["architecture"] as? JsonObject)?.get("input_modalities")?.takeIf { it is JsonArray }
+                        ?.jsonArray?.contains(JsonPrimitive("image")) == true
                 CloudProvider.DEEPINFRA -> metadata
                     ?.get("tags")?.takeIf { it is JsonArray }
                     ?.jsonArray?.any { it == JsonPrimitive("vision") || it == JsonPrimitive("vlm") } == true
+                CloudProvider.HARNESS -> (model["architecture"] as? JsonObject)?.get("input_modalities")?.let { it as? JsonArray }?.any { (it as? JsonPrimitive)?.contentOrNull == "image" } == true
                 CloudProvider.CUSTOM -> false
             }
 
@@ -333,10 +452,16 @@ internal class CloudLlmRuntime {
                     (pricing?.doubleFieldOrNull("prompt")?.let { it * 1_000_000 }) to
                         (pricing?.doubleFieldOrNull("completion")?.let { it * 1_000_000 })
                 }
+                CloudProvider.NANOGPT -> {
+                    // NanoGPT reports per-million prices already.
+                    val pricing = model["pricing"]?.takeIf { it is JsonObject }?.jsonObject
+                    pricing?.doubleFieldOrNull("prompt") to pricing?.doubleFieldOrNull("completion")
+                }
                 CloudProvider.DEEPINFRA -> {
                     val pricing = metadata?.get("pricing")?.takeIf { it is JsonObject }?.jsonObject
                     pricing?.doubleFieldOrNull("input_tokens") to pricing?.doubleFieldOrNull("output_tokens")
                 }
+                CloudProvider.HARNESS -> 0.0 to 0.0
                 CloudProvider.CUSTOM -> null to null
             }
 
@@ -346,9 +471,15 @@ internal class CloudLlmRuntime {
                     ?.jsonObject?.get("output_modalities")?.takeIf { it is JsonArray }?.jsonArray
                 outputs?.size == 1 && outputs[0] == JsonPrimitive("text")
             }
+            CloudProvider.NANOGPT -> (model["available"] as? JsonPrimitive)?.booleanOrNull != false
             CloudProvider.DEEPINFRA -> model["metadata"]?.takeIf { it is JsonObject }
                 ?.jsonObject?.get("tags")?.takeIf { it is JsonArray }
                 ?.jsonArray?.contains(JsonPrimitive("chat")) == true
+            CloudProvider.HARNESS -> {
+                val isFree = (model["isFree"] as? JsonPrimitive)?.booleanOrNull == true || model.string("id") == "kilo-auto/free"
+                val hasTools = (model["supported_parameters"] as? JsonArray)?.any { (it as? JsonPrimitive)?.contentOrNull == "tools" } == true
+                isFree && hasTools
+            }
             CloudProvider.CUSTOM -> true
         }
 
@@ -379,8 +510,13 @@ internal class CloudLlmRuntime {
             val payload = buildJsonObject {
                 put("model", config.cloudModel.trim().removePrefix("models/"))
                 put("messages", messages)
-                put("stream", true)
+                put("stream", value = true)
                 putJsonObject("stream_options") { put("include_usage", true) }
+                if (input.toolsJson.isNotBlank()) {
+                    runCatching {
+                        put("tools", Json.parseToJsonElement(input.toolsJson))
+                    }
+                }
                 if (config.cloudStructuredOutput && input.responseSchema.isNotBlank()) {
                     put("response_format", buildJsonObject {
                         put("type", "json_schema")
@@ -393,7 +529,7 @@ internal class CloudLlmRuntime {
                 }
                 config.cloudGenerationParameters.forEach { (name, value) ->
                     if ((name == "top_k") || (name == "max_tokens") || (name == "max_completion_tokens")) {
-                        put(name, value.toInt())
+                        if (value.toInt() > 0) put(name, value.toInt())
                     } else {
                         put(name, value.toFloat())
                     }
@@ -413,8 +549,13 @@ internal class CloudLlmRuntime {
                             buildJsonObject { put("effort", if (thinking) "medium" else "none") },
                         )
                     }
-                    CloudProvider.CUSTOM -> {
-                        put("reasoning_effort", if (thinking) "medium" else "none")
+                    CloudProvider.NANOGPT ->
+                        // Reasoning effort is model-validated on NanoGPT; only send it when thinking is requested.
+                        if (thinking) put("reasoning_effort", "medium")
+                    CloudProvider.CUSTOM, CloudProvider.HARNESS -> {
+                        // Strict OpenAI-compatible providers reject "none" on models without that effort level,
+                        // so reasoning_effort is only sent when thinking is requested; disable stays via chat_template_kwargs.
+                        if (thinking) put("reasoning_effort", "medium")
                         put("chat_template_kwargs", buildJsonObject { put("enable_thinking", thinking) })
                     }
                 }
@@ -438,12 +579,17 @@ internal class CloudLlmRuntime {
             val endpoint = routePrivateHttp(url)
             return Request.Builder().url(endpoint.url).apply {
                 endpoint.hostHeader?.let { header("Host", it) }
-                if (config.cloudApiKey.isNotBlank()) {
+                if (config.cloudApiKey.isNotBlank() && config.cloudProvider != CloudProvider.HARNESS) {
                     header("Authorization", "Bearer ${config.cloudApiKey.trim()}")
                 }
                 if (config.cloudProvider == CloudProvider.OPENROUTER) {
                     header("HTTP-Referer", OPENROUTER_REFERER)
                     header("X-OpenRouter-Title", OPENROUTER_TITLE)
+                }
+                if (config.cloudProvider == CloudProvider.HARNESS) {
+                    header("HTTP-Referer", "https://github.com/Sanuu7/AndroidHarness")
+                    header("X-Title", "FancyAI")
+                    header("User-Agent", "FancyAI")
                 }
             }
         }
@@ -451,13 +597,17 @@ internal class CloudLlmRuntime {
         internal fun chatUrl(config: LlmSessionConfig): String = when (config.cloudProvider) {
             CloudProvider.DEEPINFRA -> DEEPINFRA_CHAT
             CloudProvider.OPENROUTER -> OPENROUTER_CHAT
+            CloudProvider.NANOGPT -> NANOGPT_CHAT
             CloudProvider.CUSTOM -> customChatUrl(config.cloudBaseUrl)
+            CloudProvider.HARNESS -> if (config.cloudModel == "openai-fast") POLLINATIONS_CHAT else KILO_CHAT
         }
 
         internal fun modelsUrl(config: LlmSessionConfig): String = when (config.cloudProvider) {
             CloudProvider.DEEPINFRA -> DEEPINFRA_MODELS
             CloudProvider.OPENROUTER -> OPENROUTER_MODELS
+            CloudProvider.NANOGPT -> NANOGPT_MODELS
             CloudProvider.CUSTOM -> customModelsUrl(config.cloudBaseUrl)
+            CloudProvider.HARNESS -> KILO_MODELS
         }
 
         internal fun contentText(content: JsonElement?, fallbackKey: String = "content"): String = when (content) {

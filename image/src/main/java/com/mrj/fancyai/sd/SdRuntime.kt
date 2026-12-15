@@ -35,6 +35,7 @@ interface SdRuntime {
     fun setMemoryPolicy(policy: MnnMemoryPolicy) = Unit
     fun setDitBackend(backend: DitBackend) = Unit
     fun setDitPower(power: DitPower) = Unit
+    fun setDitLowRam(lowRam: Boolean) = Unit
     fun finishRequest() = Unit
 
     fun generate(
@@ -51,7 +52,6 @@ interface SdRuntime {
         schedule: Schedule,
         vPred: Boolean,
         ditCacheMode: String = "",
-        ditCacheOption: String = "",
         guidance: Float = 3.5f,
         mask: Bitmap? = null,
         referenceImages: Array<Bitmap>? = null,
@@ -97,7 +97,6 @@ class QnnRuntime(private val ctx: Context) : SdRuntime {
         schedule: Schedule,
         vPred: Boolean,
         ditCacheMode: String,
-        ditCacheOption: String,
         guidance: Float,
         mask: Bitmap?,
         referenceImages: Array<Bitmap>?,
@@ -167,7 +166,6 @@ class MnnSd15Runtime(private val ctx: Context) : SdRuntime {
         schedule: Schedule,
         vPred: Boolean,
         ditCacheMode: String,
-        ditCacheOption: String,
         guidance: Float,
         mask: Bitmap?,
         referenceImages: Array<Bitmap>?,
@@ -235,7 +233,6 @@ class MnnSdxlRuntime(private val ctx: Context) : SdRuntime {
         schedule: Schedule,
         vPred: Boolean,
         ditCacheMode: String,
-        ditCacheOption: String,
         guidance: Float,
         mask: Bitmap?,
         referenceImages: Array<Bitmap>?,
@@ -424,6 +421,11 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         this.power = power
     }
 
+    private var lowRam: Boolean = false
+    override fun setDitLowRam(lowRam: Boolean) {
+        this.lowRam = lowRam
+    }
+
     override fun load(dir: String, width: Int, height: Int): Boolean {
         check(DitDiffusion.nativeAbiVersion() == DitDiffusion.ABI_VERSION) {
             "Unsupported DiT diffusion native ABI"
@@ -432,6 +434,16 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         val forcedArch = File(ctx.filesDir, "dit_arch_override.txt").takeIf { it.isFile }
             ?.readText()?.trim()?.toIntOrNull()
         applyDitLowArchEnvironment(forcedArch)
+        val vramOverride = File(ctx.filesDir, "dit_vram_override.txt").takeIf { it.isFile }
+            ?.readText()?.trim()
+        if (!vramOverride.isNullOrEmpty()) {
+            android.system.Os.setenv("DIT_MAX_VRAM_GIB", vramOverride, true)
+        }
+        if (lowRam) {
+            android.system.Os.setenv("DIT_LOW_RAM", "1", true)
+        } else {
+            android.system.Os.setenv("DIT_LOW_RAM", "0", true)
+        }
         android.system.Os.setenv("GGML_HEXAGON_POWER", power.ordinal.toString(), true)
         if (kind == DIT_MODEL_ANIMA) {
             android.system.Os.setenv("GGML_HEXAGON_OPFUSION", ANIMA_OPFUSION_MASK, true)
@@ -451,9 +463,9 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
             }
             if (ggufBytes > 0) append(" size=").append(ggufBytes / 1048576).append("MiB")
             append(" arch=").append(forcedArch ?: DIT_SOC_ARCH[android.os.Build.SOC_MODEL] ?: inferDitArchFromSoc(android.os.Build.SOC_MODEL) ?: -1)
-            if (backend != DitBackend.GPU) {
-                System.getenv("DIT_MAX_VRAM_GIB")?.let { append(" budget=").append(it).append("GiB") }
-            }
+            System.getenv("DIT_MAX_VRAM_GIB")?.let { append(" budget=").append(it).append("GiB") }
+            System.getenv("DIT_LOW_RAM")?.let { append(" low_ram=").append(it) }
+            System.getenv("DIT_STREAM_WEIGHTS")?.let { append(" stream=").append(it) }
         }
         val loaded = DitDiffusion.nativeLoad(
             application = ctx,
@@ -486,7 +498,6 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         schedule: Schedule,
         vPred: Boolean,
         ditCacheMode: String,
-        ditCacheOption: String,
         guidance: Float,
         mask: Bitmap?,
         referenceImages: Array<Bitmap>?,
@@ -515,7 +526,6 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
                 sampler = sampler.name,
                 scheduler = schedule.name,
                 cacheMode = resolvedCacheMode,
-                cacheOption = ditCacheOption,
                 loraPaths = loraPaths.takeIf { it.isNotEmpty() }?.toTypedArray(),
                 loraStrengths = loraStrengths.takeIf { it.isNotEmpty() },
             )

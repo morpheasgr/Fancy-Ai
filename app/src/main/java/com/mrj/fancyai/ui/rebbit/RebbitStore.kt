@@ -17,9 +17,10 @@ import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.ui.aura.deleteAuraResult
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.kit.capitalizeFirstVisibleLetter
+import com.mrj.fancyai.ui.lorebook.lorebookContext
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
-import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.util.writeProperties
 import kotlinx.coroutines.Dispatchers
@@ -114,16 +115,19 @@ internal suspend fun generateRebbitDraft(
         val settings = LlmSettingsStore.snapshot(app) ?: return@withContext null
         val target = normalizedCommunity(community.orEmpty())?.takeUnless { name -> disabledCommunities.any { it.equals(name, true) } }
             ?: enabledCommunities.randomOrNull()
-        val targetContext = target?.let { "Selected r/: $it. Write your post about this topic." }
-            ?: "Write a post for an appropriate r/ topic of your choice."
-        val bus = MacroBus(app, author, subreddit = target.orEmpty())
-
+        val topic = target.orEmpty()
+        val bus = MacroBus(app, author, subreddit = topic)
+        val lore = lorebookContext(app, author, topic)
+        val memories = CharacterMemory(app, author.id).recall(topic, newConversation = false)
         val request = LlmRequest(
-            config = settings.appSettings().sessionConfig(systemInstruction = AssistantProtocol.systemInstruction(settings.runtime, bus, listOf(rebbitPrompt))),
-            input = LlmInput(
-                text = targetContext,
-                context = CharacterMemory(app, author.id).recall(targetContext, newConversation = true),
+            config = settings.appSettings().sessionConfig(
+                systemInstruction = AssistantProtocol.systemInstruction(
+                    settings.runtime,
+                    bus,
+                    listOfNotNull(rebbitPrompt, lore) + memories,
+                ),
             ),
+            input = LlmInput(),
             thinking = thinking,
         )
         Pair(request, target)
@@ -189,7 +193,7 @@ internal suspend fun completeRebbitPost(
         CharacterMemory(app, draft.character.id).collectPost(
             sessionId = "rebbit:${post.id}",
             timestamp = post.createdAt,
-            entry = "${draft.character.name} in r/${post.community}: ${post.caption}",
+            entry = "${draft.character.name} in ${post.community}: ${post.caption}",
         )
     }
     val image = draft.imagePrompt?.takeIf(String::isNotBlank)?.let {

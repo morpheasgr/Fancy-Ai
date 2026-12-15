@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.DeadObjectException
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,14 +16,18 @@ import com.mrj.fancyai.R
 import com.mrj.fancyai.sd.SdModel
 import com.mrj.fancyai.sd.SdModelType
 import com.mrj.fancyai.service.IImageService
+import com.mrj.fancyai.service.llm.CloudProvider
 import com.mrj.fancyai.service.llm.llmErrorResource
+import com.mrj.fancyai.ui.settings.CloudSettingsStore
 import com.mrj.fancyai.util.AppLog
 import com.mrj.fancyai.util.decodeImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -46,6 +51,20 @@ internal enum class AuraImportFamily {
     SD15_QNN,
     UPSCALER,
     ;
+
+    // Per-family tensor type rules for on-device GGUF conversion ("regex=type" overrides,
+    // empty for families without a rule set). Same rules as the reference converter.
+    val ggufTensorRules: String
+        get() = when (this) {
+            FLUX_1 -> "norm=f32,bias=f32,scale=f32,^(img_in|txt_in|time_in|vector_in|guidance_in|final_layer)\\.=f16"
+            MOSS -> "norm=f32,bias=f32,scale=f32,^(video_embedder|text_embedder\\.proj|time_embedding|shared_block_modulation|video_head_modulation|final_linear_video)\\.=f16"
+            KREA2 -> "norm=f32,bias=f32,scale=f32,mod\\.lin=f32,last\\.modulation\\.lin=f32,^(first|last|tmlp|txtmlp|tproj|txtfusion\\.projector)\\.=f16"
+            KLEIN_4B, KLEIN_9B, KLEIN_3 -> "norm=f32,bias=f32,scale=f32,^(img_in|txt_in|time_in|vector_in|guidance_in|final_layer|double_stream_modulation_img|double_stream_modulation_txt|single_stream_modulation)\\.=f16"
+            ZIT -> "norm=f32,bias=f32,scale=f32,pad_token=f32,^cap_embedder\\.0\\.=f32,^(x_embedder|t_embedder|cap_embedder|final_layer|context_refiner|noise_refiner)\\.=f16"
+            QWEN_21 -> "norm=f32,bias=f32,scale=f32,^(img_in|txt_in|time_text_embed|modulation|proj_out|norm_out)\\.=f16"
+            ANIMA -> "norm=f32,bias=f32,scale=f32,^(net\\.)?(x_embedder|t_embedder|final_layer|llm_adapter\\.embed|llm_adapter\\.out_proj)\\.=f16"
+            SD15, SDXL, SDXL_MNN, SD15_MNN, SDXL_QNN, SD15_QNN, UPSCALER -> ""
+        }
 
     val marker: String?
         get() = when (this) {
@@ -113,6 +132,9 @@ internal class AuraController(
             preferences.edit { putString(key, value) }
             return
         }
+        if (key == KEY_PROMPT_PREFIX) {
+            preferences.edit { putString(key, value) }
+        }
         if (state.engine != AuraEngine.LOCAL && key == KEY_PROMPT_PREFIX) {
             updateRemoteSettings(state.remote.copy(promptPrefix = value))
             return
@@ -126,6 +148,13 @@ internal class AuraController(
         state.selectedModelPath?.let { path ->
             preferences.edit { putBoolean("model.${File(path).name}.$key", value) }
         }
+    }
+
+    fun setDitLowRam(value: Boolean) {
+        saveModelBoolean(KEY_DIT_LOW_RAM, value)
+        preferences.edit { putBoolean(KEY_DIT_LOW_RAM, value) }
+        state = state.copy(ditLowRam = value)
+        unloadModel()
     }
 
     fun saveFloat(key: String, value: Float) {
@@ -167,6 +196,8 @@ internal class AuraController(
             val refreshed = state.copy(
                 models = models,
                 selectedModelPath = selected,
+                prompt = preferences.getString(KEY_PROMPT, "").orEmpty(),
+                negativePrompt = preferences.getString(KEY_NEGATIVE_PROMPT, "").orEmpty(),
                 ditBaseInstalled = ditBaseInstalled,
                 qwenComponentsInstalled = qwenComponentsInstalled,
                 qwen3EncoderInstalled = qwen3EncoderInstalled,
@@ -184,7 +215,7 @@ internal class AuraController(
                     loadAuraModelSettings(app, preferences, it, refreshed)
                 }
                 ?: refreshed
-            if (state.engine != AuraEngine.LOCAL) reloadRemoteSettings()
+            if (state.engine != AuraEngine.LOCAL && state.engine != AuraEngine.NANOGPT) reloadRemoteSettings()
         }
     }
 
@@ -207,6 +238,57 @@ internal class AuraController(
         val connection = remoteConnection(app, state.engine)
         val settings = remoteSettings(app, connection)
         state = state.copy(remote = settings, remoteCatalog = remoteCatalog(app, connection), promptPrefix = settings.promptPrefix, denoising = settings.denoising)
+    }
+
+    fun refreshNanoGptImageModels() {
+        if (state.nanogptModelsLoading) return
+        state = state.copy(
+            nanogptModelsLoading = true,
+            nanogptModelsError = null,
+            nanogptImageModel = preferences.getString(KEY_NANOGPT_IMAGE_MODEL, "").orEmpty(),
+            nanogptResolution = preferences.getString(KEY_NANOGPT_RESOLUTION, "").orEmpty(),
+        )
+        scope.launch {
+            try {
+                val apiKey = CloudSettingsStore.cloudApiKey(app, CloudProvider.NANOGPT)
+                val models = NanoGptImages.fetchModels(apiKey)
+                val selected = state.nanogptImageModel.takeIf { id -> models.any { it.id == id } }
+                    ?: models.firstOrNull(NanoGptImageModel::nsfw)?.id
+                    ?: models.firstOrNull()?.id.orEmpty()
+                if (models.isNotEmpty() && selected != state.nanogptImageModel) {
+                    preferences.edit { putString(KEY_NANOGPT_IMAGE_MODEL, selected) }
+                }
+                state = state.copy(
+                    nanogptModels = models,
+                    nanogptImageModel = if (models.isNotEmpty()) selected else state.nanogptImageModel,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                state = state.copy(nanogptModelsError = failure.message ?: app.getString(R.string.aura_nanogpt_models_failed))
+            } finally {
+                state = state.copy(nanogptModelsLoading = false)
+            }
+        }
+    }
+
+    fun selectNanoGptImageModel(id: String) {
+        // Picking a model selects the NanoGPT backend, mirroring local model selection.
+        val model = state.nanogptModels.firstOrNull { it.id == id }
+        val resolution = state.nanogptResolution.takeIf { it in model?.supportedResolutions.orEmpty() }
+            ?: model?.defaultResolution?.takeIf(String::isNotBlank)
+            ?: model?.supportedResolutions?.firstOrNull().orEmpty()
+        preferences.edit {
+            putString(KEY_NANOGPT_IMAGE_MODEL, id)
+            putString(KEY_NANOGPT_RESOLUTION, resolution)
+        }
+        state = state.copy(nanogptImageModel = id, nanogptResolution = resolution)
+        selectEngine(AuraEngine.NANOGPT)
+    }
+
+    fun setNanoGptResolution(value: String) {
+        preferences.edit { putString(KEY_NANOGPT_RESOLUTION, value) }
+        state = state.copy(nanogptResolution = value)
     }
 
     fun updateRemoteSettings(settings: AuraRemoteSettings) {
@@ -313,7 +395,12 @@ internal class AuraController(
     fun unloadModel() {
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { service?.unloadModels() }
+                withContext(Dispatchers.IO) {
+                    try {
+                        service?.unloadModels()
+                    } catch (_: DeadObjectException) {
+                    }
+                }
                 state = state.copy(operation = app.getString(R.string.aura_model_unloaded))
                 delay(1600.milliseconds)
                 if (state.operation == app.getString(R.string.aura_model_unloaded)) operation(null)
@@ -338,6 +425,11 @@ internal class AuraController(
             val isAnima = (modelDir?.name?.contains("anima", ignoreCase = true) == true) ||
                 (modelDir?.let { File(it, "ANIMA").exists() } == true)
             val isKlein3 = modelDir?.let { File(it, "KLEIN3").exists() } == true
+            val isSdxl = (modelDir?.name?.contains("sdxl", ignoreCase = true) == true) ||
+                (modelDir?.let { File(it, "SDXL").exists() } == true)
+            val isSd15 = (modelDir?.name?.contains("sd15", ignoreCase = true) == true) ||
+                (modelDir?.name?.contains("sd1.5", ignoreCase = true) == true) ||
+                (modelDir?.let { File(it, "SD15").exists() } == true)
             if (isKlein3) {
                 if (!state.kreaComponentsInstalled) return app.getString(R.string.aura_krea_components_note)
                 if (!state.ditBaseInstalled) return app.getString(R.string.aura_dit_base_note)
@@ -351,7 +443,7 @@ internal class AuraController(
                 return app.getString(R.string.aura_moss_components_note)
             } else if (isAnima && !state.animaComponentsInstalled) {
                 return app.getString(R.string.aura_anima_components_note)
-            } else if (!isQwen && !isKrea && !isFlux1 && !isMoss && !isAnima && !state.ditBaseInstalled) {
+            } else if (!isSdxl && !isSd15 && !isQwen && !isKrea && !isFlux1 && !isMoss && !isAnima && !state.ditBaseInstalled) {
                 return app.getString(R.string.aura_dit_base_note)
             }
         }
@@ -366,7 +458,7 @@ internal class AuraController(
             return
         }
         val config = auraGenerationConfig(app, state.prompt, rollSeed = true)
-        if (state.engine != AuraEngine.LOCAL) reloadRemoteSettings()
+        if (state.engine != AuraEngine.LOCAL && state.engine != AuraEngine.NANOGPT) reloadRemoteSettings()
         val source = (if (state.engine == AuraEngine.LAN) null else state.sourcePath)?.let(::File)
         val denoising = if (source != null) state.denoising else 0f
         val showLivePreview = state.engine == AuraEngine.LOCAL || state.engine == AuraEngine.LAN
@@ -379,6 +471,7 @@ internal class AuraController(
             seed = config.seed.toString(),
         )
         imageJob = scope.launch {
+            val self = coroutineContext.job
             try {
                 val image = AuraImages.execute(
                     app,
@@ -410,7 +503,7 @@ internal class AuraController(
                 state.result?.recycle()
                 state = state.copy(result = bitmap, resultPath = image.path, resultMetadata = metadata, progress = 100)
             } catch (cancelled: CancellationException) {
-                state = state.copy(progress = 0)
+                if (imageJob === self || !state.generating) state = state.copy(progress = 0)
                 throw cancelled
             } catch (failure: Exception) {
                 AppLog.write(Log.ERROR, AURA_TAG, "Image operation failed", failure)
@@ -425,8 +518,10 @@ internal class AuraController(
                     ),
                 )
             } finally {
-                state = state.copy(generating = false, livePreview = null)
-                imageJob = null
+                if (imageJob === self || !state.generating) {
+                    state = state.copy(generating = false, livePreview = null)
+                    imageJob = null
+                }
             }
         }
     }
@@ -505,6 +600,7 @@ internal class AuraController(
         if (state.generating || state.operation != null) return
 
         imageJob = scope.launch {
+            val self = coroutineContext.job
             try {
                 state = state.copy(generating = true, error = null)
                 operation(app.getString(R.string.aura_upscaling), 0f)
@@ -551,9 +647,11 @@ internal class AuraController(
                 AppLog.write(Log.ERROR, AURA_TAG, "Image upscaling failed", failure)
                 state = state.copy(error = failure.message ?: app.getString(R.string.aura_upscale_failed))
             } finally {
-                operation(null)
-                state = state.copy(generating = false)
-                imageJob = null
+                if (imageJob === self || !state.generating) {
+                    operation(null)
+                    state = state.copy(generating = false)
+                    imageJob = null
+                }
             }
         }
     }
@@ -587,8 +685,20 @@ internal class AuraController(
 
     fun removeModel(model: AuraModel) {
         scope.launch {
-            withContext(Dispatchers.IO) { model.file.deleteRecursively() }
-            refresh(null)
+            val selected = model.file.path == state.selectedModelPath
+            val deleted = withContext(Dispatchers.IO + NonCancellable) {
+                if (selected) runCatching { service?.unloadModels() }
+                !model.file.exists() || (model.file.deleteRecursively() && !model.file.exists())
+            }
+            if (!deleted) {
+                AppLog.write(Log.ERROR, AURA_TAG, "Model removal failed path=${model.file.path}")
+                state = state.copy(error = app.getString(R.string.engines_remove_failed))
+                return@launch
+            }
+            if (selected) {
+                preferences.edit { remove(KEY_MODEL) }
+            }
+            refresh(if (selected) null else state.selectedModelPath)
         }
     }
 

@@ -1,5 +1,7 @@
 package com.mrj.fancyai.ui.groups
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.material3.SnackbarHostState
@@ -14,10 +16,12 @@ import com.mrj.fancyai.service.llm.LlmEngineClient
 import com.mrj.fancyai.service.llm.LlmExchange
 import com.mrj.fancyai.service.llm.LlmInput
 import com.mrj.fancyai.service.llm.LlmRequest
+import com.mrj.fancyai.service.llm.LlmRuntime
 import com.mrj.fancyai.service.llm.MacroBus
 import com.mrj.fancyai.service.llm.SocialPostJson
 import com.mrj.fancyai.service.llm.complete
 import com.mrj.fancyai.service.llm.generatePromptImage
+import com.mrj.fancyai.service.llm.llmErrorResource
 import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.characters.availableCharacters
@@ -26,10 +30,13 @@ import com.mrj.fancyai.ui.lorebook.lorebookContext
 import com.mrj.fancyai.ui.profile.userProfile
 import com.mrj.fancyai.ui.settings.LlmSettings
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
-import com.mrj.fancyai.ui.settings.runtime
+import com.mrj.fancyai.ui.settings.activeSystemPrompt
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.imageSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.util.deleteReferencedImages
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -48,15 +55,8 @@ internal class GroupController(
     private val snackbar: SnackbarHostState,
 ) {
     private val preferences = app.getSharedPreferences("group_settings", Context.MODE_PRIVATE)
-    var instruction by mutableStateOf(preferences.getString("instruction", app.getString(R.string.groups_default_prompt)).orEmpty())
-        private set
     var thinking by mutableStateOf(preferences.getBoolean("thinking", false))
         private set
-
-    fun updateInstruction(value: String) {
-        instruction = value
-        preferences.edit { putString("instruction", value) }
-    }
 
     fun updateThinking(value: Boolean) {
         thinking = value
@@ -82,6 +82,9 @@ internal class GroupController(
     var streamingGroupId by mutableStateOf<String?>(null)
     var generationJob: Job? = null
     var deleteRequested by mutableStateOf<GroupInfo?>(null)
+    var editingMessage by mutableStateOf<GroupMessage?>(null)
+    var editText by mutableStateOf("")
+    var deleteMessageRequested by mutableStateOf<GroupMessage?>(null)
 
     fun load() {
         scope.launch {
@@ -126,10 +129,27 @@ internal class GroupController(
             streamingMessage = null
         }
         if ((screen as? GroupScreen.Room)?.group?.id == group.id) {
-            messages = listOf(saved) + messages.filterNot { it.id == saved.id }
+            messages = (messages.filterNot { it.id == saved.id } + saved).sortedByDescending(GroupMessage::createdAt)
         }
-        previews += group.id to saved
+        val current = previews[group.id]
+        if (current == null || saved.createdAt >= current.createdAt) previews += group.id to saved
         saved
+    }
+
+    private suspend fun removeGroupMessage(group: GroupInfo, message: GroupMessage) = withContext(Dispatchers.IO) {
+        val file = File(File(File(app.filesDir, "groups"), group.id), "messages/${message.id}.properties")
+        file.delete()
+        message.image.takeIf(File::isFile)?.let { image ->
+            image.delete()
+            File(image.parentFile, "${image.nameWithoutExtension}.json").delete()
+        }
+        if ((screen as? GroupScreen.Room)?.group?.id == group.id) {
+            messages = messages.filterNot { it.id == message.id }
+        }
+        if (previews[group.id]?.id == message.id) {
+            val latest = messages.firstOrNull()
+            previews = latest?.let { previews + (group.id to it) } ?: (previews - group.id)
+        }
     }
 
     private suspend fun runReplies(
@@ -174,8 +194,9 @@ internal class GroupController(
         settings: LlmSettings,
         speaker: CharacterCard,
         client: LlmEngineClient,
+        replyCreatedAt: Long = System.currentTimeMillis(),
     ): GroupMessage {
-        val macros = MacroBus(app, speaker, profile)
+        val macros = MacroBus(app, speaker, profile, knownCharacters = characters)
         imageProgress = null
         imagePreview = null
         generationStatus = app.getString(R.string.social_character_replying, speaker.name)
@@ -193,6 +214,7 @@ internal class GroupController(
             macros = macros,
             transcript = transcript,
             memories = memories,
+            replyCreatedAt = replyCreatedAt,
         )
         val text = StringBuilder()
         val thoughts = StringBuilder()
@@ -258,6 +280,7 @@ internal class GroupController(
         macros: MacroBus,
         transcript: List<GroupMessage>,
         memories: List<String>,
+        replyCreatedAt: Long = System.currentTimeMillis(),
     ): Triple<LlmRequest, GroupMessage, Boolean> {
         val history = mutableListOf<LlmExchange>()
         var pendingUser = StringBuilder()
@@ -279,6 +302,13 @@ internal class GroupController(
         val roomContext = "Room: ${group.name}\nMembers and accepted handles: " +
             members.joinToString(", ") { "${it.name} (${groupHandle(it)})" } +
             "\nScenario: ${group.scenario}"
+        val scenarioContext = group.scenario.takeIf(String::isNotBlank)?.let { "Scenario:\n${macros.text(it)}" }
+        val recentContext = transcript.asSequence()
+            .filter { it.text.isNotBlank() }
+            .take(3).toList().asReversed()
+            .joinToString("\n") { "${it.authorName}: ${macros.text(it.text)}" }
+            .takeIf(String::isNotBlank)?.let { "Recent conversation:\n$it" }
+        val identityBlock = if (settings.runtime == LlmRuntime.CLOUD) null else AssistantProtocol.identityContext(macros)
         val contextBlocks = withContext(Dispatchers.IO) {
             lorebookContext(app, speaker, "$latestUserText\n$roomContext")
         }
@@ -288,7 +318,7 @@ internal class GroupController(
             authorName = speaker.name,
             authorHandle = groupHandle(speaker),
             text = "",
-            createdAt = System.currentTimeMillis(),
+            createdAt = replyCreatedAt,
             imagePath = "",
             image = File(""),
         )
@@ -299,14 +329,20 @@ internal class GroupController(
         val turn = AssistantProtocol.compile(
             settings.runtime,
             macros = macros,
-            instructions = listOf(instruction),
+            savedPrompt = activeSystemPrompt(app),
+            instructions = listOfNotNull(
+                speaker.systemPrompt.takeIf(String::isNotBlank),
+                speaker.postHistoryInstructions.takeIf(String::isNotBlank)?.let { macros.text(it) },
+            ),
             message = pendingUser.toString(),
             triggerMessage = latestUserText,
-            context = listOf(roomContext),
+            context = identityBlock.orEmpty() + listOfNotNull(roomContext, AssistantProtocol.relationshipContext(macros)),
             optionalContext = listOf(macros.text(contextBlocks)) + memories,
+            triggerContext = listOfNotNull(scenarioContext, recentContext),
         )
         return Triple(LlmRequest(
-            config = settings.appSettings().sessionConfig(turn.systemInstruction, history = if (turn.imageRequested) emptyList() else history),
+            config = (if (turn.imageRequested) settings.imageSettings() else settings.appSettings())
+                .sessionConfig(turn.systemInstruction, history = if (turn.imageRequested) emptyList() else history),
             input = turn.input,
             thinking = thinking,
         ), streamed, turn.imageRequested)
@@ -316,9 +352,22 @@ internal class GroupController(
         val group = (screen as? GroupScreen.Room)?.group ?: return
         if (generating || roomLoading) return
         val submittedDraft = composer
-        val input = submittedDraft.trim()
-        val text = input.take(MESSAGE_LIMIT).capitalizeFirstVisibleLetter()
+        val text = submittedDraft.trim().take(MESSAGE_LIMIT).capitalizeFirstVisibleLetter()
         if (text.isBlank()) return
+        startGroupTurn(group, text, submittedDraft)
+    }
+
+    fun continueGroupStory() {
+        val group = (screen as? GroupScreen.Room)?.group ?: return
+        if (generating || roomLoading) return
+        val instruction = app.getSharedPreferences("assistant_protocol", Context.MODE_PRIVATE)
+            .getString("continue_instruction", app.getString(R.string.instructions_continue_default)).orEmpty().trim()
+        if (instruction.isEmpty()) return
+        startGroupTurn(group, instruction.take(MESSAGE_LIMIT).capitalizeFirstVisibleLetter(), null)
+    }
+
+    private fun startGroupTurn(group: GroupInfo, text: String, submittedDraft: String?) {
+        if (generating || roomLoading) return
         val members = characters.filter { it.id in group.memberIds }
         if (members.isEmpty()) {
             scope.launch { snackbar.showSnackbar(app.getString(R.string.groups_no_members_available)) }
@@ -354,7 +403,7 @@ internal class GroupController(
                     }
                     if ((screen as? GroupScreen.Room)?.group?.id == group.id) {
                         messages = listOf(userMessage) + messages
-                        if (composer == submittedDraft) {
+                        if (submittedDraft != null && composer == submittedDraft) {
                             composer = ""
                             app.getSharedPreferences(DRAFT_PREFERENCES, Context.MODE_PRIVATE).edit { remove(group.id) }
                         }
@@ -368,7 +417,7 @@ internal class GroupController(
                         saveReply(group, partial.copy(id = UUID.randomUUID().toString()))
                     }
                 }
-                throw failure
+                snackbar.showSnackbar(app.getString(llmErrorResource(failure, R.string.chat_engine_failed)))
             } finally {
                 if (streamingGroupId == group.id) {
                     streamingGroupId = null
@@ -379,6 +428,171 @@ internal class GroupController(
                 generationStatus = null
                 imageProgress = null
                 imagePreview = null
+            }
+        }
+    }
+
+    fun copyGroupMessage(message: GroupMessage) {
+        app.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+            ClipData.newPlainText(app.getString(R.string.chat_message_copy), message.text),
+        )
+    }
+
+    fun openMessageEdit(message: GroupMessage) {
+        editingMessage = message
+        editText = message.text
+    }
+
+    fun saveMessageEdit() {
+        val message = editingMessage ?: return
+        val group = (screen as? GroupScreen.Room)?.group ?: return
+        if (generating || roomLoading) return
+        val edited = editText.trim().take(MESSAGE_LIMIT).capitalizeFirstVisibleLetter()
+        if (edited.isBlank()) return
+        editingMessage = null
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                writeGroupMessage(app, group.id, message.copy(text = edited))
+            }
+            if ((screen as? GroupScreen.Room)?.group?.id == group.id) {
+                messages = messages.map { if (it.id == saved.id) saved else it }
+            }
+            if (previews[group.id]?.id == saved.id) previews += group.id to saved
+        }
+    }
+
+    fun deleteGroupMessage(message: GroupMessage) {
+        val group = (screen as? GroupScreen.Room)?.group ?: return
+        if (generating || roomLoading) return
+        deleteMessageRequested = null
+        scope.launch {
+            removeGroupMessage(group, message)
+            if (message.authorId != USER_ID) {
+                val turnIndex = messages.count { it.authorId == message.authorId && it.createdAt < message.createdAt }
+                CharacterMemory(app, message.authorId).deleteSessionFrom("groups:${group.id}", turnIndex)
+            }
+        }
+    }
+
+    fun regenerateGroupMessage(message: GroupMessage) {
+        val group = (screen as? GroupScreen.Room)?.group ?: return
+        if (generating || roomLoading) return
+        val members = characters.filter { it.id in group.memberIds }
+        val speaker = members.firstOrNull { it.id == message.authorId } ?: return
+        scope.launch {
+            val settings = withContext(Dispatchers.IO) { LlmSettingsStore.snapshot(app) }
+            if (settings == null) {
+                snackbar.showSnackbar(app.getString(R.string.groups_no_engine))
+                return@launch
+            }
+            removeGroupMessage(group, message)
+            val trigger = messages
+                .filter { it.createdAt <= message.createdAt }
+                .let { candidates -> candidates.firstOrNull { it.authorId == USER_ID } ?: candidates.firstOrNull() }
+                ?.text.orEmpty()
+            generating = true
+            generationJob = scope.launch {
+                try {
+                    generateSpeakerReply(
+                        group = group,
+                        members = members,
+                        latestUserText = trigger,
+                        settings = settings,
+                        speaker = speaker,
+                        client = runtime.get() ?: LlmEngineClient(app).also { runtime.set(it) },
+                        replyCreatedAt = message.createdAt,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    if (streamingGroupId == group.id) {
+                        streamingMessage?.takeIf { it.text.isNotBlank() }?.let { partial ->
+                            saveReply(group, partial.copy(id = UUID.randomUUID().toString()))
+                        }
+                    }
+                    snackbar.showSnackbar(app.getString(llmErrorResource(failure, R.string.chat_engine_failed)))
+                } finally {
+                    if (streamingGroupId == group.id) {
+                        streamingGroupId = null
+                        streamingMessage = null
+                    }
+                    generationJob = null
+                    generating = false
+                    generationStatus = null
+                    imageProgress = null
+                    imagePreview = null
+                }
+            }
+        }
+    }
+
+    fun generateGroupMessageImage(message: GroupMessage) {
+        val group = (screen as? GroupScreen.Room)?.group ?: return
+        if (generating || roomLoading) return
+        val speaker = characters.filter { it.id in group.memberIds }.firstOrNull { it.id == message.authorId } ?: return
+        scope.launch {
+            val settings = withContext(Dispatchers.IO) { LlmSettingsStore.snapshot(app) }
+            if (settings == null) {
+                snackbar.showSnackbar(app.getString(R.string.groups_no_engine))
+                return@launch
+            }
+            generating = true
+            generationJob = scope.launch {
+                try {
+                    val client = runtime.get() ?: LlmEngineClient(app).also { runtime.set(it) }
+                    val macros = MacroBus(app, speaker, profile, knownCharacters = characters)
+                    val imageInstruction = macros.text(
+                        app.getSharedPreferences("assistant_protocol", Context.MODE_PRIVATE).getString(
+                            "requested_image_instruction",
+                            app.getString(R.string.instructions_requested_image_default),
+                        ).orEmpty(),
+                    )
+                    val systemInstruction = AssistantProtocol.systemInstruction(
+                        settings.runtime,
+                        macros,
+                        AssistantProtocol.identityContext(macros) + listOfNotNull(
+                            group.scenario.takeIf(String::isNotBlank)?.let { "Scenario:\n${macros.text(it)}" },
+                        ),
+                        imageInstruction,
+                    )
+                    val subject = macros.text(message.text)
+                    val output = client.generate(LlmRequest(
+                        config = settings.imageSettings().sessionConfig(systemInstruction, openingMessage = "", history = emptyList()),
+                        input = LlmInput(text = subject),
+                        thinking = false,
+                    )).complete()
+                    val scenePrompt = ImagePrompt.split(output.text, imageOnly = true).second?.takeIf(String::isNotBlank) ?: subject
+                    generationStatus = app.getString(R.string.chat_image_generating)
+                    val image = generatePromptImage(
+                        app,
+                        scenePrompt,
+                        freshSeed = true,
+                        characterId = speaker.id,
+                        onPreview = { imagePreview = it },
+                    ) { imageProgress = it }
+                    val saved = message.copy(
+                        imagePath = image.relativeTo(app.filesDir).path,
+                        image = image,
+                        imagePrompt = scenePrompt,
+                    )
+                    withContext(NonCancellable) {
+                        withContext(Dispatchers.IO) { writeGroupMessage(app, group.id, saved) }
+                        if ((screen as? GroupScreen.Room)?.group?.id == group.id) {
+                            messages = messages.map { if (it.id == saved.id) saved else it }
+                        }
+                        if (previews[group.id]?.id == saved.id) previews += group.id to saved
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    snackbar.showSnackbar(app.getString(llmErrorResource(failure, R.string.aura_generation_failed)))
+                } finally {
+                    generationJob = null
+                    generating = false
+                    generationStatus = null
+                    imageProgress = null
+                    imagePreview = null
+                }
             }
         }
     }
@@ -409,6 +623,9 @@ internal class GroupController(
         messages = emptyList()
         roomLoading = false
         composer = ""
+        editingMessage = null
+        editText = ""
+        deleteMessageRequested = null
     }
 
     fun createGroup() {
@@ -469,4 +686,26 @@ internal fun groupHandle(character: CharacterCard): String {
 internal fun insertGroupMention(draft: String, handle: String): String {
     val prefix = draft.takeIf(String::isBlank)?.let { "" } ?: (draft.trimEnd() + " ")
     return "$prefix$handle ".take(MESSAGE_LIMIT)
+}
+
+internal fun activeGroupMentionFragment(draft: String): String? {
+    val start = draft.lastIndexOf('@')
+    if (start < 0) return null
+    val fragment = draft.substring(start + 1)
+    return if (fragment.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' }) fragment else null
+}
+
+internal fun matchingGroupMembers(fragment: String, members: List<CharacterCard>): List<CharacterCard> {
+    if (fragment.isEmpty()) return members
+    val query = fragment.lowercase(Locale.ROOT)
+    return members.filter { member ->
+        groupHandle(member).removePrefix("@").lowercase(Locale.ROOT).startsWith(query) ||
+            member.name.lowercase(Locale.ROOT).startsWith(query)
+    }
+}
+
+internal fun replaceGroupMentionFragment(draft: String, handle: String): String {
+    val start = draft.lastIndexOf('@')
+    if (start < 0) return draft
+    return "${draft.substring(0, start)}$handle ".take(MESSAGE_LIMIT)
 }

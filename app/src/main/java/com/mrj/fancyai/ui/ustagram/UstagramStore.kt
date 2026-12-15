@@ -1,9 +1,9 @@
 package com.mrj.fancyai.ui.ustagram
 
-import com.mrj.fancyai.service.llm.AssistantProtocol
 import android.content.Context
 import android.graphics.Bitmap
 import com.mrj.fancyai.R
+import com.mrj.fancyai.service.llm.AssistantProtocol
 import com.mrj.fancyai.service.llm.ImagePrompt
 import com.mrj.fancyai.service.llm.LlmEngineClient
 import com.mrj.fancyai.service.llm.LlmInput
@@ -17,9 +17,10 @@ import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.ui.aura.deleteAuraResult
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.kit.capitalizeFirstVisibleLetter
+import com.mrj.fancyai.ui.lorebook.lorebookContext
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
-import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.util.writeProperties
 import kotlinx.coroutines.Dispatchers
@@ -133,16 +134,19 @@ internal suspend fun generateUstagramDraft(
             enabledThemes.firstOrNull { it.equals(selected, true) }
                 ?: throw MacroException(R.string.ustagram_wrong_theme, "The selected hashtag is not enabled")
         } ?: enabledThemes.randomOrNull()
-        val targetContext = targetTheme?.let { "Selected #: $it. Write your post about this topic." }
-            ?: "Write a post with an appropriate # of your choice."
-        val bus = MacroBus(app, author, hashtag = targetTheme.orEmpty())
-
+        val topic = targetTheme.orEmpty()
+        val bus = MacroBus(app, author, hashtag = topic)
+        val lore = lorebookContext(app, author, topic)
+        val memories = CharacterMemory(app, author.id).recall(topic, newConversation = false)
         val request = LlmRequest(
-            config = settings.appSettings().sessionConfig(systemInstruction = AssistantProtocol.systemInstruction(settings.runtime, bus, listOf(postPrompt))),
-            input = LlmInput(
-                text = targetContext,
-                context = CharacterMemory(app, author.id).recall(targetContext, newConversation = true),
+            config = settings.appSettings().sessionConfig(
+                systemInstruction = AssistantProtocol.systemInstruction(
+                    settings.runtime,
+                    bus,
+                    listOfNotNull(postPrompt, lore) + memories,
+                ),
             ),
+            input = LlmInput(),
             thinking = thinking,
         )
         Pair(request, targetTheme)

@@ -1,5 +1,28 @@
 # Fancy AI
 
+<p align="center">
+  <img src="branding/banner.png" alt="Fancy AI Feature Graphic" width="100%" />
+</p>
+
+## Community
+
+[![Telegram](https://img.shields.io/badge/Chat_on-Telegram-26A5E4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/Fancy_Ai_Chat)
+
+---
+
+## Support & Donations
+
+Fancy AI is open source. If you'd like to support the ongoing development of local, private AI for mobile:
+
+[![Ko-fi](https://img.shields.io/badge/Support_on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/mrj369)
+
+---
+
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Platform](https://img.shields.io/badge/Platform-Android_64--bit-green.svg)](https://developer.android.com)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.1-purple.svg)](https://kotlinlang.org)
+[![Compose](https://img.shields.io/badge/Jetpack-Compose-brightgreen.svg)](https://developer.android.com/jetpack/compose)
+
 > **A completely private, offline-first AI world living entirely on your Android device.**  
 > Characters who chat, remember, call, post, play, and create — with local AI at the center.
 
@@ -53,37 +76,20 @@ The project is structured into modular Android and C++/Rust libraries:
 ## Hardware Acceleration
 
 - **CPU:** Highly optimized NEON assembly paths for broad compatibility across 64-bit ARM devices (`arm64-v8a`).
-- **GPU (OpenCL / Vulkan):** Supported on compatible Adreno and Mali GPUs for image diffusion and neural network layers.
+- **GPU (OpenCL):** Supported on compatible Adreno and Mali GPUs for image diffusion and neural network layers.
 - **Qualcomm Snapdragon NPU:** Support for Hexagon NPU hardware pipelines on compatible Snapdragon chipsets.
 
 ---
 
-## Getting Started
-
-### Prerequisites
-
-- **JDK:** Java 21
-- **Android SDK:** Platform `android-37.0`, build-tools 37.0.0 (compileSdk/targetSdk 37, minSdk 33)
-- **Android NDK:** `30.0.16248370`, CMake `4.1.2` (from the SDK manager)
-- **Hexagon SDK:** 6.7.0.0 Community Edition, e.g. from
-  `https://github.com/snapdragon-toolchain/hexagon-sdk/releases` (unpack it and point
-  `HEXAGON_SDK_ROOT` or `hexagon.sdk.dir` in `local.properties` at the versioned folder)
 
 ### Clone & Open
 
 ```bash
-git clone https://github.com/marpogiii-code/Fancy-Ai.git
+git clone https://github.com/Mr-J-369/Fancy-Ai.git
 cd Fancy-Ai
 ```
 
-### DiT engine source (FLUX.2 / Z-Image / Qwen Image)
-
-```bash
-./tools/dit_engine/fetch-source.sh
-```
-
-This fetches the pinned stable-diffusion.cpp + ggml commits. Without it the build still
-succeeds, but the DiT image models will not load.
+Open the project directory in Android Studio. Gradle will sync dependencies and prepare the native C++ toolchain automatically.
 
 ### Build via Command Line
 
@@ -91,11 +97,23 @@ succeeds, but the DiT image models will not load.
 ./gradlew assembleDebug
 ```
 
-The `Build APK` GitHub Actions workflow does all of the above and uploads the debug APK
-as a run artifact.
-
 ---
 
+## License & Open Source
 
+Fancy AI is licensed under the [Apache License, Version 2.0](LICENSE).  
+You are free to use, modify, and distribute this software under the terms of the Apache 2.0 license.
 
+### Building this fork
+
+```bash
+./engine/fetch-source.sh            # pinned llama.cpp-Android (LLM engine)
+./tools/dit_engine/fetch-source.sh  # pinned stable-diffusion.cpp + ggml (DiT image engine)
+./gradlew assembleDebug
+```
+
+Needs JDK 21, Android platform `android-37.0`, NDK `30.0.16248370`, CMake `4.1.2` and the
+Hexagon SDK 6.7.0.0 Community Edition (`HEXAGON_SDK_ROOT` or `hexagon.sdk.dir` in
+`local.properties`). The `Build APK` GitHub Actions workflow does all of this and uploads
+the debug APK as a run artifact.
 

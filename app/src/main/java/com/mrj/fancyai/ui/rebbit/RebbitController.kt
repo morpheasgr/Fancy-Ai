@@ -1,14 +1,14 @@
 package com.mrj.fancyai.ui.rebbit
 
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.edit
 import com.mrj.fancyai.R
 import com.mrj.fancyai.service.llm.LlmEngineClient
@@ -28,16 +28,16 @@ import com.mrj.fancyai.ui.social.runSocialCharacterReplies
 import com.mrj.fancyai.ui.social.selectSocialReplyTargets
 import com.mrj.fancyai.ui.social.writeSocialComment
 import com.mrj.fancyai.util.deleteReferencedImages
-import java.io.File
-import java.util.Locale
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 internal const val KEY_REBBIT_COMMUNITY_DRAFT = "community_draft"
 internal const val KEY_REBBIT_COMMUNITY_FILTER = "community_filter"
@@ -140,13 +140,6 @@ internal class RebbitController(
         disabledCommunities = if (enabled) disabledCommunities.filterNot { it.equals(community, true) }.toSet() else disabledCommunities + community
         saveCommunityState()
     }
-
-    fun removeCommunity(community: String) {
-        customCommunities = customCommunities.filterNot { it.equals(community, true) }
-        disabledCommunities += community
-        saveCommunityState()
-    }
-
     fun addComment(comment: SocialComment) {
         if (openThread?.id == comment.postId) {
             threadComments = threadComments + comment
@@ -157,35 +150,47 @@ internal class RebbitController(
     fun deletePosts(post: RebbitPost? = null) {
         if (busy) return
         sending = true
-        val removed = if (post == null) posts else listOf(post)
         scope.launch {
             try {
-                AutomaticSocialPosts.awaitManualTurn()
-                generationJob?.join()
-                withContext(Dispatchers.IO) {
-                    val folder = File(File(app.filesDir, REBBIT_DIRECTORY), post?.id.orEmpty())
-                    deleteReferencedImages(app, folder)
-                    folder.deleteRecursively()
-                    val preferences = app.getSharedPreferences("rebbit_settings", Context.MODE_PRIVATE)
-                    val draftKeys = if (post == null) {
-                        preferences.all.keys.filter { it.startsWith(KEY_COMMENT_DRAFT_PREFIX) }
-                    } else {
-                        listOf(KEY_COMMENT_DRAFT_PREFIX + post.id, KEY_COMMENT_DRAFT_PREFIX + post.id + "_parent")
-                    }
-                    preferences.edit { draftKeys.forEach(::remove) }
-                }
-                removed.forEach { deleteSocialPostMemories(app, REBBIT_DIRECTORY, it.id, it.characterId) }
-                posts = posts.filterNot { post == null || it.id == post.id }
-                commentCounts = commentCounts.filterKeys { post != null && it != post.id }
-                if (post == null || openThread?.id == post.id) {
-                    openThread = null
-                    threadComments = emptyList()
-                }
+                purgePosts(if (post == null) posts else listOf(post), post == null)
             } finally {
                 loadedRevision = null
                 sending = false
             }
         }
+    }
+
+    private suspend fun purgePosts(removed: List<RebbitPost>, bulk: Boolean) {
+        AutomaticSocialPosts.awaitManualTurn()
+        generationJob?.join()
+        removed.forEach { deleteSocialPostMemories(app, REBBIT_DIRECTORY, it.id, it.characterId) }
+        withContext(Dispatchers.IO) {
+            removed.forEach { post ->
+                val folder = File(File(app.filesDir, REBBIT_DIRECTORY), post.id)
+                deleteReferencedImages(app, folder)
+                folder.deleteRecursively()
+            }
+            val preferences = app.getSharedPreferences("rebbit_settings", Context.MODE_PRIVATE)
+            val draftKeys = if (bulk) {
+                preferences.all.keys.filter { it.startsWith(KEY_COMMENT_DRAFT_PREFIX) }
+            } else {
+                removed.flatMap { listOf(KEY_COMMENT_DRAFT_PREFIX + it.id, KEY_COMMENT_DRAFT_PREFIX + it.id + "_parent") }
+            }
+            preferences.edit { draftKeys.forEach(::remove) }
+        }
+        val ids = removed.map { it.id }.toSet()
+        posts = posts.filterNot { it.id in ids }
+        commentCounts = commentCounts.filterKeys { it !in ids }
+        if (openThread?.id in ids) {
+            openThread = null
+            threadComments = emptyList()
+        }
+    }
+
+    fun removeCommunity(community: String) {
+        customCommunities = customCommunities.filterNot { it.equals(community, true) }
+        disabledCommunities += community
+        saveCommunityState()
     }
 
     fun persistPost(draft: RebbitDraft) {
@@ -320,10 +325,14 @@ internal class RebbitController(
                     REBBIT_REPLY_LIMIT,
                 )
                 val active = runtime.get() ?: LlmEngineClient(app).also(runtime::set)
+                val postContext = listOfNotNull(
+                    "Rebbit (Reddit-style forum) post by ${post.characterName} (${post.authorHandle}) in ${post.community}:\n${post.caption}",
+                    post.imagePrompt.takeIf(String::isNotBlank)?.let { "Attached image description:\n$it" },
+                ).joinToString("\n\n")
                 runSocialCharacterReplies(
                     REBBIT_DIRECTORY, targets, savedComments, userComment, latestUserText, settings, active,
                     macros = { character -> MacroBus(app, character, profile) },
-                    post = "Rebbit post by ${post.characterName} (${post.authorHandle}) in ${post.community}:\n${post.caption}",
+                    post = postContext,
                     additionalContext = listOfNotNull(parentComment?.let { "Replying to ${it.authorName}: ${it.text}" }),
                     parentId = userComment.id,
                     thinking = thinking,

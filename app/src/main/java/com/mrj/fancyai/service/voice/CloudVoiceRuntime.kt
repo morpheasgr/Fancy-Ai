@@ -1,6 +1,7 @@
 package com.mrj.fancyai.service.voice
 
 import com.mrj.fancyai.service.llm.CloudProvider
+import com.mrj.fancyai.util.PrivateHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,7 +19,6 @@ import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
@@ -51,7 +51,7 @@ internal class CloudVoiceException(
 
 internal class CloudVoiceRuntime {
     private val activeCall = AtomicReference<Call?>()
-    private val client = OkHttpClient.Builder()
+    private val client = PrivateHttp.apiClient.newBuilder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -68,7 +68,8 @@ internal class CloudVoiceRuntime {
                 VoiceModelKind.STT -> "$OPENROUTER_MODELS?output_modalities=transcription"
                 VoiceModelKind.TTS -> "$OPENROUTER_MODELS?output_modalities=speech"
             }
-            CloudProvider.CUSTOM -> error("Custom voice providers are unsupported")
+            CloudProvider.NANOGPT -> "$NANOGPT_MODELS?type=" + if (kind == VoiceModelKind.STT) "stt" else "tts"
+            CloudProvider.CUSTOM, CloudProvider.HARNESS -> error("Harness does not provide speech services")
         }
         val body = execute(request(provider, apiKey, url).get().build()) { it.string() }
         parseModels(body, provider, kind)
@@ -93,7 +94,8 @@ internal class CloudVoiceRuntime {
         val url = when (provider) {
             CloudProvider.DEEPINFRA -> DEEPINFRA_TRANSCRIPTIONS
             CloudProvider.OPENROUTER -> OPENROUTER_TRANSCRIPTIONS
-            CloudProvider.CUSTOM -> error("Custom voice providers are unsupported")
+            CloudProvider.NANOGPT -> NANOGPT_TRANSCRIPTIONS
+            CloudProvider.CUSTOM, CloudProvider.HARNESS -> error("Harness does not provide speech services")
         }
         val body = execute(request(provider, apiKey, url).post(payload).build()) { it.string() }
         val root = parseObject(body)
@@ -117,7 +119,8 @@ internal class CloudVoiceRuntime {
         val url = when (provider) {
             CloudProvider.DEEPINFRA -> DEEPINFRA_SPEECH
             CloudProvider.OPENROUTER -> OPENROUTER_SPEECH
-            CloudProvider.CUSTOM -> error("Custom voice providers are unsupported")
+            CloudProvider.NANOGPT -> NANOGPT_SPEECH
+            CloudProvider.CUSTOM, CloudProvider.HARNESS -> error("Harness does not provide speech services")
         }
         execute(
             request(provider, apiKey, url)
@@ -196,9 +199,11 @@ internal class CloudVoiceRuntime {
                 val id = model.string("id")?.trim()?.removePrefix("models/")
                     ?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
                 if (!supports(model, provider, kind)) return@mapNotNull null
+                val voiceArray = (model["supported_voices"] as? JsonArray)
+                    ?: ((model["supported_parameters"] as? JsonObject)?.get("voices") as? JsonArray)
                 CloudVoiceModel(
                     id = id,
-                    voices = (model["supported_voices"] as? JsonArray)
+                    voices = voiceArray
                         ?.asSequence()
                         ?.mapNotNull(::voiceId)
                         ?.distinct()
@@ -226,7 +231,8 @@ internal class CloudVoiceRuntime {
             } == true
         }
         CloudProvider.OPENROUTER -> true
-        CloudProvider.CUSTOM -> false
+        CloudProvider.NANOGPT -> true
+        CloudProvider.CUSTOM, CloudProvider.HARNESS -> false
     }
 
     private fun voiceId(element: JsonElement): String? = runCatching {
@@ -264,6 +270,9 @@ internal class CloudVoiceRuntime {
         private const val DEEPINFRA_MODELS = "https://api.deepinfra.com/v1/models"
         private const val DEEPINFRA_TRANSCRIPTIONS = "https://api.deepinfra.com/v1/audio/transcriptions"
         private const val DEEPINFRA_SPEECH = "https://api.deepinfra.com/v1/audio/speech"
+        private const val NANOGPT_MODELS = "https://api.nano-gpt.com/api/v1/audio-models"
+        private const val NANOGPT_TRANSCRIPTIONS = "https://api.nano-gpt.com/api/v1/audio/transcriptions"
+        private const val NANOGPT_SPEECH = "https://api.nano-gpt.com/api/v1/audio/speech"
         private const val OPENROUTER_MODELS = "https://openrouter.ai/api/v1/models"
         private const val OPENROUTER_TRANSCRIPTIONS = "https://openrouter.ai/api/v1/audio/transcriptions"
         private const val OPENROUTER_SPEECH = "https://openrouter.ai/api/v1/audio/speech"

@@ -6,6 +6,8 @@ import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.mrj.fancyai.engine.LiteRtBackend
 import com.mrj.fancyai.engine.LiteRtGenerationOptions
 import com.mrj.fancyai.engine.LiteRtRuntime
@@ -34,6 +36,11 @@ internal suspend fun LlmEngineService.openLiteRtRuntime(config: LlmSessionConfig
         LiteRtBackend.CPU -> Backend.CPU(config.cpuThreads.takeIf { it > 0 })
         LiteRtBackend.GPU -> Backend.GPU()
     }
+    val speculativeMode = if (config.effectiveSpeculativeDecoding) {
+        SpeculativeDecodingMode.ON
+    } else {
+        SpeculativeDecodingMode.OFF
+    }
     return LiteRtRuntime.open(
         EngineConfig(
             modelPath = config.modelPath,
@@ -42,6 +49,7 @@ internal suspend fun LlmEngineService.openLiteRtRuntime(config: LlmSessionConfig
             maxNumTokens = config.contextTokens.takeIf { it > 0 },
             maxNumImages = 1.takeIf { config.liteRtVision },
             cacheDir = cacheDir.absolutePath,
+            speculativeDecodingConfig = SpeculativeDecodingConfig(speculativeMode),
         ),
         speculativeDecoding = config.effectiveSpeculativeDecoding,
         benchmarking = config.benchmarking,
@@ -63,6 +71,7 @@ internal suspend fun LlmEngineService.executeLiteRt(
     } else {
         Contents.of(Content.ImageFile(imagePath), Content.Text(text))
     }
+    val generated = StringBuilder()
     runtime.send(
         contents = contents,
         options = LiteRtGenerationOptions(
@@ -75,6 +84,14 @@ internal suspend fun LlmEngineService.executeLiteRt(
             noRepeatNgramSize = session.noRepeatNgramSize,
             noRepeatNgramWindow = session.noRepeatNgramWindow,
         ),
-    ).collect { message -> emitMessage(requestId, message, clientCallback) }
+    ).collect { message ->
+        emitMessage(requestId, message, clientCallback)
+        message.contents.contents.asSequence()
+            .filterIsInstance<Content.Text>()
+            .joinToString(separator = "") { it.text }
+            .takeIf(String::isNotEmpty)
+            ?.let(generated::append)
+    }
+    recordLiteRtSend(input, generated.toString())
     return if (session.benchmarking) runtime.generationMetrics() else null
 }

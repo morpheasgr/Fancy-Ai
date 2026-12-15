@@ -28,9 +28,12 @@
 namespace {
 
 std::mutex gEngineMutex;
+std::mutex gCancelMutex;
 void* gEngineHandle = nullptr;
 const dit_engine_api* gEngineApi = nullptr;
 dit_ctx* gDitCtx = nullptr;
+const dit_engine_api* gActiveEngineApi = nullptr;
+dit_ctx* gActiveDitCtx = nullptr;
 std::atomic<bool> gCancelled{false};
 std::string gLastError;
 std::mutex gEngineDiagnosticLogMutex;
@@ -458,12 +461,16 @@ extern "C" {
 
 JNIEXPORT jint JNICALL
 Java_com_mrj_fancyai_sd_DitDiffusion_nativeAbiVersion(JNIEnv* /* env */, jobject /* thiz */) {
-    return 17;
+    return DIT_ENGINE_ABI_VERSION;
 }
 
 JNIEXPORT void JNICALL
 Java_com_mrj_fancyai_sd_DitDiffusion_nativeCancel(JNIEnv* /* env */, jobject /* thiz */) {
     gCancelled.store(true);
+    std::lock_guard<std::mutex> cancelLock(gCancelMutex);
+    if (gActiveEngineApi && gActiveEngineApi->cancel) {
+        gActiveEngineApi->cancel(gActiveDitCtx);
+    }
 }
 
 JNIEXPORT jstring JNICALL
@@ -883,7 +890,6 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             LOGI("Auto selected CPU");
         }
     }
-    const bool openclRequested = selectedDevice == "GPUOpenCL";
     const char* noHmx = getenv("GGML_HEXAGON_NHMX");
     std::string pinnedBackend;
     std::string autoFitBackend;
@@ -907,8 +913,19 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     params.params_backend = paramsBackend.empty() ? nullptr : paramsBackend.c_str();
     params.auto_fit_backend = autoFitBackend.empty() ? nullptr : autoFitBackend.c_str();
     params.auto_fit_max_ram_gib = 0.f;
-    const char* maxVram = getenv("DIT_MAX_VRAM_GIB");
-    params.max_vram_gib = !openclRequested && maxVram && maxVram[0] ? maxVram : nullptr;
+    const char* maxVram = nullptr;
+    if (selectedDevice == "HTP0") {
+        maxVram = getenv("DIT_MAX_VRAM_GIB");
+    } else if (selectedDevice == "GPUOpenCL") {
+        maxVram = getenv("DIT_OPENCL_MAX_VRAM_GIB");
+        if (!maxVram || !maxVram[0]) {
+            maxVram = getenv("DIT_MAX_VRAM_GIB");
+        }
+        if (!maxVram || !maxVram[0]) {
+            maxVram = "2.0";
+        }
+    }
+    params.max_vram_gib = maxVram && maxVram[0] ? maxVram : nullptr;
     params.n_threads = threads > 0 ? threads : 4;
     params.flash_attn = true;
     params.vae_conv_direct = true;
@@ -955,15 +972,22 @@ const char* ditSamplerName(const std::string& sampler) {
     if (sampler == "LCM") return "lcm";
     if (sampler == "LMS") return "lms";
     if (sampler == "ER_SDE") return "er_sde";
+    if (sampler == "EULER_CFG_PP") return "euler_cfg_pp";
+    if (sampler == "EULER_A_CFG_PP") return "euler_a_cfg_pp";
     return nullptr;
 }
 
 const char* ditSchedulerName(const std::string& scheduler) {
+    if (scheduler == "NORMAL") return "discrete";
     if (scheduler == "KARRAS") return "karras";
     if (scheduler == "EXPONENTIAL") return "exponential";
     if (scheduler == "SGM_UNIFORM") return "sgm_uniform";
     if (scheduler == "SIMPLE") return "simple";
     if (scheduler == "BETA") return "beta";
+    if (scheduler == "AYS") return "ays";
+    if (scheduler == "GITS") return "gits";
+    if (scheduler == "KL_OPTIMAL") return "kl_optimal";
+    if (scheduler == "BONG_TANGENT") return "bong_tangent";
     return nullptr;
 }
 
@@ -989,7 +1013,6 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
     jstring samplerStr,
     jstring schedulerStr,
     jstring cacheModeStr,
-    jstring cacheOptionStr,
     jint clipSkip,
     jobjectArray loraPaths,
     jfloatArray loraStrengths) {
@@ -1011,7 +1034,6 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
     const char* samplerChars = samplerStr ? env->GetStringUTFChars(samplerStr, nullptr) : nullptr;
     const char* schedulerChars = schedulerStr ? env->GetStringUTFChars(schedulerStr, nullptr) : nullptr;
     const char* cacheModeChars = cacheModeStr ? env->GetStringUTFChars(cacheModeStr, nullptr) : nullptr;
-    const char* cacheOptionChars = cacheOptionStr ? env->GetStringUTFChars(cacheOptionStr, nullptr) : nullptr;
 
     std::vector<uint8_t> initRgb;
     int initW = 0;
@@ -1095,7 +1117,6 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
         params.reference_image_count = static_cast<int>(refRgbPointers.size());
     }
     params.cache_mode = cacheModeChars;
-    params.cache_option = cacheOptionChars;
 
     std::vector<std::string> loraPathStrs;
     std::vector<dit_lora_spec> loraSpecs;
@@ -1163,10 +1184,19 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
     int outHeight = 0;
     int outChannels = 3;
 
+    {
+        std::lock_guard<std::mutex> cancelLock(gCancelMutex);
+        gActiveEngineApi = gEngineApi;
+        gActiveDitCtx = gDitCtx;
+        if (gCancelled.load() && gEngineApi->cancel) {
+            gEngineApi->cancel(gDitCtx);
+        }
+    }
+
     const bool ok = gEngineApi->generate(
         gDitCtx,
         &params,
-        progressCallback ? &progressBridge : nullptr,
+        &progressBridge,
         previewsEnabled ? &previewBridge : nullptr,
         &progressContext,
         &outRgb,
@@ -1174,12 +1204,17 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
         &outHeight,
         &outChannels);
 
+    {
+        std::lock_guard<std::mutex> cancelLock(gCancelMutex);
+        gActiveEngineApi = nullptr;
+        gActiveDitCtx = nullptr;
+    }
+
     if (promptStr) env->ReleaseStringUTFChars(promptStr, prompt);
     if (negativePromptStr) env->ReleaseStringUTFChars(negativePromptStr, negativePrompt);
     if (samplerStr) env->ReleaseStringUTFChars(samplerStr, samplerChars);
     if (schedulerStr) env->ReleaseStringUTFChars(schedulerStr, schedulerChars);
     if (cacheModeStr) env->ReleaseStringUTFChars(cacheModeStr, cacheModeChars);
-    if (cacheOptionStr) env->ReleaseStringUTFChars(cacheOptionStr, cacheOptionChars);
 
     if (!ok || !outRgb) {
         const char* err = gEngineApi->last_error(gDitCtx);
@@ -1216,11 +1251,15 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeConvert(
     jstring inputPathStr,
     jstring vaePathStr,
     jstring outputPathStr,
-    jint outputType) {
+    jint outputType,
+    jstring tensorTypeRulesStr,
+    jstring imatrixPathStr) {
     std::lock_guard<std::mutex> lock(gEngineMutex);
     const char* inputPath = inputPathStr ? env->GetStringUTFChars(inputPathStr, nullptr) : nullptr;
     const char* vaePath = vaePathStr ? env->GetStringUTFChars(vaePathStr, nullptr) : nullptr;
     const char* outputPath = outputPathStr ? env->GetStringUTFChars(outputPathStr, nullptr) : nullptr;
+    const char* tensorTypeRules = tensorTypeRulesStr ? env->GetStringUTFChars(tensorTypeRulesStr, nullptr) : nullptr;
+    const char* imatrixPath = imatrixPathStr ? env->GetStringUTFChars(imatrixPathStr, nullptr) : nullptr;
 
     bool cleanupHandle = false;
     void* handle = gEngineHandle;
@@ -1238,8 +1277,21 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeConvert(
 
     bool success = false;
     if (api && api->convert_model && inputPath && outputPath) {
-        LOGI("Starting model conversion: %s -> %s (type=%d)", inputPath, outputPath, outputType);
-        success = api->convert_model(inputPath, vaePath, outputPath, outputType);
+        LOGI("Starting model conversion: %s -> %s (type=%d rules=%s imatrix=%s)",
+             inputPath, outputPath, outputType,
+             tensorTypeRules ? tensorTypeRules : "",
+             imatrixPath && imatrixPath[0] ? imatrixPath : "none");
+        try {
+            success = api->convert_model(inputPath, vaePath, outputPath, outputType, tensorTypeRules, imatrixPath);
+        } catch (const std::exception& e) {
+            gLastError = std::string("Model conversion failed: ") + e.what();
+            LOGE("%s", gLastError.c_str());
+            success = false;
+        } catch (...) {
+            gLastError = "Model conversion failed: unknown exception";
+            LOGE("%s", gLastError.c_str());
+            success = false;
+        }
         LOGI("Model conversion finished: %d", success ? 1 : 0);
     } else {
         LOGE("Cannot convert model: api=%p convert_model=%p input=%p output=%p",
@@ -1252,6 +1304,80 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeConvert(
     if (inputPath) env->ReleaseStringUTFChars(inputPathStr, inputPath);
     if (vaePath) env->ReleaseStringUTFChars(vaePathStr, vaePath);
     if (outputPath) env->ReleaseStringUTFChars(outputPathStr, outputPath);
+    if (tensorTypeRules) env->ReleaseStringUTFChars(tensorTypeRulesStr, tensorTypeRules);
+    if (imatrixPath) env->ReleaseStringUTFChars(imatrixPathStr, imatrixPath);
+    return success ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mrj_fancyai_sd_DitDiffusion_nativeImatrixStart(
+    JNIEnv* env,
+    jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gEngineMutex);
+    bool cleanupHandle = false;
+    void* handle = gEngineHandle;
+    const dit_engine_api* api = gEngineApi;
+    if (!api) {
+        handle = dlopen("libdit_engine.so", RTLD_NOW | RTLD_LOCAL);
+        if (handle) {
+            auto getApiFn = reinterpret_cast<dit_engine_get_api_fn>(dlsym(handle, DIT_ENGINE_ENTRY_SYMBOL));
+            if (getApiFn) {
+                api = getApiFn(DIT_ENGINE_ABI_VERSION);
+            }
+            cleanupHandle = true;
+        }
+    }
+    bool success = false;
+    if (api && api->imatrix_begin) {
+        success = api->imatrix_begin();
+    } else {
+        LOGE("Cannot start imatrix collection: api=%p imatrix_begin=%p",
+             api, api ? reinterpret_cast<void*>(api->imatrix_begin) : nullptr);
+        gLastError = "imatrix collection is not available in this engine build";
+    }
+    if (cleanupHandle && handle) {
+        dlclose(handle);
+    }
+    return success ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mrj_fancyai_sd_DitDiffusion_nativeImatrixSave(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring outPathStr) {
+    std::lock_guard<std::mutex> lock(gEngineMutex);
+    const char* outPath = outPathStr ? env->GetStringUTFChars(outPathStr, nullptr) : nullptr;
+
+    bool cleanupHandle = false;
+    void* handle = gEngineHandle;
+    const dit_engine_api* api = gEngineApi;
+    if (!api) {
+        handle = dlopen("libdit_engine.so", RTLD_NOW | RTLD_LOCAL);
+        if (handle) {
+            auto getApiFn = reinterpret_cast<dit_engine_get_api_fn>(dlsym(handle, DIT_ENGINE_ENTRY_SYMBOL));
+            if (getApiFn) {
+                api = getApiFn(DIT_ENGINE_ABI_VERSION);
+            }
+            cleanupHandle = true;
+        }
+    }
+
+    bool success = false;
+    if (api && api->imatrix_end) {
+        success = api->imatrix_end(outPath);
+        if (!success) {
+            gLastError = "failed to save imatrix file";
+        }
+    } else {
+        LOGE("Cannot save imatrix: api=%p imatrix_end=%p",
+             api, api ? reinterpret_cast<void*>(api->imatrix_end) : nullptr);
+        gLastError = "imatrix collection is not available in this engine build";
+    }
+    if (cleanupHandle && handle) {
+        dlclose(handle);
+    }
+    if (outPath) env->ReleaseStringUTFChars(outPathStr, outPath);
     return success ? JNI_TRUE : JNI_FALSE;
 }
 

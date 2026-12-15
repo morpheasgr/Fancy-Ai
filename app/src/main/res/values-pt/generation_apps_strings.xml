@@ -113,6 +113,13 @@
     <string name="aura_random_seed">ALEATORIZAR</string>
     <string name="aura_model_options">OPÇÕES DO MODELO</string>
     <string name="aura_v_prediction_note">Ative apenas para um modelo treinado com V-prediction.</string>
+    <string name="aura_dit_low_ram">Modo de pouca RAM</string>
+    <string name="aura_dit_low_ram_summary">Transmite os pesos DiT do armazenamento a cada etapa para minimizar o uso de RAM. Mantém o consumo de memória baixo, mas a geração é mais lenta.</string>
+    <string name="aura_sampler_euler_cfg_pp">Euler CFG++</string>
+    <string name="aura_sampler_euler_a_cfg_pp">Euler Ancestral CFG++</string>
+    <string name="aura_schedule_ays">AYS (Align Your Steps)</string>
+    <string name="aura_schedule_gits">GITS</string>
+    <string name="aura_schedule_bong_tangent">Bong Tangent</string>
     <string name="aura_working">Aura está trabalhando</string>
     <string name="aura_save_failed">Não foi possível salvar a imagem.</string>
     <string name="aura_saved">Salvo em Pictures/FancyAI.</string>
@@ -371,6 +378,10 @@
     <string name="aura_converter_quant_f16">F16 (Precisão sem perdas)</string>
     <string name="aura_converter_gguf_note">SD 1.5 ou SDXL .safetensors → GGUF quantizado para GPU Adreno (OpenCL) ou CPU</string>
     <string name="aura_converter_converting_gguf">Quantizando e convertendo para GGUF (%1$s)…</string>
+    <string name="aura_converter_calibrating_imatrix">Calibrando matriz de importância…</string>
+    <string name="aura_converter_imatrix">Calibração de Imatrix</string>
+    <string name="aura_converter_imatrix_note">Executa primeiro uma geração curta de calibração e depois quantiza com pesos das ativações reais deste checkpoint. Mais lento: o modelo é convertido duas vezes.</string>
+    <string name="aura_converter_imatrix_prompt">Prompt de calibração</string>
     <string name="aura_conversion_log">Log de conversão</string>
     <string name="aura_cancel_conversion">Cancelar conversão</string>
     <string name="aura_converter_copying">Copiando checkpoint…</string>
@@ -444,7 +455,10 @@ Use Euler ou ER SDE.</string>
     <string name="aura_lora_family">Família de LoRA</string>
     <string name="aura_lora_move">Mover para outra família</string>
     <string name="aura_converter_target">Formato de saída</string>
+    <string name="aura_converter_target_qnn">QNN (NPU)</string>
     <string name="aura_converter_mnn_note">SD 1.5 .safetensors → MNN para MediaTek Dimensity (Mali), Google Tensor, Exynos ou Snapdragon via OpenCL/CPU</string>
+    <string name="aura_converter_qnn_note">SD 1.5 ou SDXL .safetensors → binários QNN W8A16 para Qualcomm Snapdragon Hexagon NPU</string>
+    <string name="aura_converter_converting_qnn">Compilando grafos QNN NPU…</string>
     <string name="aura_converter_converting_mnn">Convertendo UNet para o formato MNN…</string>
     <string name="aura_lora_note">Os LoRAs com intensidade diferente de zero são mesclados no checkpoint durante a conversão.</string>
     <string name="aura_remove_lora_message">Este arquivo LoRA será excluído deste dispositivo.</string>
@@ -453,4 +467,6 @@ Use Euler ou ER SDE.</string>
     <string name="aura_upscale_model">Modelo de ampliação</string>
     <string name="gallery_upscale_no_model">Importe primeiro um modelo de ampliação no Aura.</string>
     <string name="gallery_upscaled">Cópia ampliada salva.</string>
+    <string name="aura_nanogpt_backend_note">Gere imagens na nuvem com uma única chave NanoGPT. Escolha qualquer modelo do catálogo, incluindo os sem censura.</string>
+    <string name="aura_nanogpt_models_failed">Não foi possível carregar os modelos de imagem do NanoGPT.</string>
 </resources>

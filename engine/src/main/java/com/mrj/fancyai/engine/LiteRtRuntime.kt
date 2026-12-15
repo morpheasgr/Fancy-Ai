@@ -12,8 +12,9 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.NoRepeatNgramConfig
 import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ThinkingConfig
-import java.io.Closeable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 
 enum class LiteRtBackend { CPU, GPU }
 
@@ -131,17 +133,23 @@ class LiteRtRuntime private constructor(
                 "Fancy supports LiteRT-LM CPU and GPU backends."
             }
 
-            val engine = Engine(engineConfig)
+            val resolvedConfig = if (engineConfig.speculativeDecodingConfig == null) {
+                engineConfig.copy(
+                    speculativeDecodingConfig = SpeculativeDecodingConfig(
+                        if (speculativeDecoding) SpeculativeDecodingMode.ON else SpeculativeDecodingMode.OFF,
+                    ),
+                )
+            } else {
+                engineConfig
+            }
+            val engine = Engine(resolvedConfig)
             try {
                 val previousBenchmark = ExperimentalFlags.enableBenchmark
-                val previousSpeculative = ExperimentalFlags.enableSpeculativeDecoding
                 ExperimentalFlags.enableBenchmark = benchmarking
-                ExperimentalFlags.enableSpeculativeDecoding = speculativeDecoding
                 try {
                     engine.initialize()
                 } finally {
                     ExperimentalFlags.enableBenchmark = previousBenchmark
-                    ExperimentalFlags.enableSpeculativeDecoding = previousSpeculative
                 }
                 LiteRtRuntime(engine, benchmarking)
             } catch (error: Throwable) {

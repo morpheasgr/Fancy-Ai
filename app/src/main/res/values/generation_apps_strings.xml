@@ -130,25 +130,6 @@
     <string name="aura_dit_cache_taylorseer_note" translatable="false">Approximates skipped middle DiT blocks with Taylor series finite-difference derivatives.</string>
     <string name="aura_dit_cache_cachedit_note" translatable="false">Combines DBCache block skipping with TaylorSeer derivative prediction for skipped middle blocks.</string>
     <string name="aura_dit_cache_spectrum_note" translatable="false">Predicts full DiT denoiser trajectories using blended Chebyshev spectral fitting and Taylor extrapolation.</string>
-    <string name="aura_dit_cache_threshold" translatable="false">Threshold</string>
-    <string name="aura_dit_cache_start" translatable="false">Start (0–1)</string>
-    <string name="aura_dit_cache_end" translatable="false">End (0–1)</string>
-    <string name="aura_dit_cache_warmup" translatable="false">Warmup steps</string>
-    <string name="aura_dit_cache_fn" translatable="false">Front blocks (Fn)</string>
-    <string name="aura_dit_cache_bn" translatable="false">Back blocks (Bn)</string>
-    <string name="aura_dit_cache_max_cached" translatable="false">Max cached steps</string>
-    <string name="aura_dit_cache_max_continuous" translatable="false">Max continuous</string>
-    <string name="aura_dit_cache_derivatives" translatable="false">Taylor derivatives</string>
-    <string name="aura_dit_cache_interval" translatable="false">Taylor skip interval</string>
-    <string name="aura_dit_cache_scm_mask" translatable="false">Step mask (optional 0,1 list)</string>
-    <string name="aura_dit_cache_scm_dynamic" translatable="false">Dynamic step mask policy</string>
-    <string name="aura_dit_cache_scm_dynamic_note" translatable="false">When a step mask is set, require residual diff check before skipping; turn off for static mask skipping.</string>
-    <string name="aura_dit_spectrum_window" translatable="false">Window interval</string>
-    <string name="aura_dit_spectrum_m" translatable="false">Chebyshev degree (M)</string>
-    <string name="aura_dit_spectrum_w" translatable="false">Taylor/Chebyshev blend (w)</string>
-    <string name="aura_dit_spectrum_lam" translatable="false">Ridge penalty (λ)</string>
-    <string name="aura_dit_spectrum_flex" translatable="false">Flex window</string>
-    <string name="aura_dit_spectrum_stop" translatable="false">Stop (0–1)</string>
     <string name="aura_memory">MNN MEMORY</string>
     <string name="aura_memory_low">Low memory</string>
     <string name="aura_memory_balanced">Balanced</string>
@@ -162,6 +143,8 @@
     <string name="aura_model_options">MODEL OPTIONS</string>
     <string name="aura_v_prediction" translatable="false">V-prediction</string>
     <string name="aura_v_prediction_note">Enable only for a model trained with V-prediction.</string>
+    <string name="aura_dit_low_ram">Low RAM Mode</string>
+    <string name="aura_dit_low_ram_summary">Streams DiT weights from storage each step to minimize RAM usage. Keeps memory low, but generation is slower.</string>
     <string name="aura_working">Aura is working</string>
     <string name="aura_save_failed">The image could not be saved.</string>
     <string name="aura_saved">Saved to Pictures/FancyAI.</string>
@@ -175,7 +158,6 @@
     <string name="aura_copy_negative_prompt">Negative prompt: %1$s</string>
     <string name="aura_copy_generation_settings">Steps: %1$d, Sampler: %2$s, Schedule: %3$s, CFG scale: %4$s, Seed: %5$d, Size: %6$d × %7$d, Model: %8$s, Runtime: %9$s, Processor: %10$s</string>
     <string name="aura_copy_dit_cache" translatable="false">DiT cache: %1$s</string>
-    <string name="aura_copy_dit_cache_options" translatable="false">DiT cache: %1$s (%2$s)</string>
     <string name="aura_copy_denoising">Denoising strength: %1$s</string>
     <string name="aura_unpacking_model">Unpacking %1$s…</string>
     <string name="aura_copying_model">Copying image model %1$s…</string>
@@ -194,6 +176,8 @@
     <string name="aura_sampler_ddim" translatable="false">DDIM</string>
     <string name="aura_sampler_lcm" translatable="false">LCM</string>
     <string name="aura_sampler_er_sde" translatable="false">ER SDE</string>
+    <string name="aura_sampler_euler_cfg_pp">Euler CFG++</string>
+    <string name="aura_sampler_euler_a_cfg_pp">Euler Ancestral CFG++</string>
     <string name="aura_schedule_normal" translatable="false">Normal</string>
     <string name="aura_schedule_karras" translatable="false">Karras</string>
     <string name="aura_schedule_exponential" translatable="false">Exponential</string>
@@ -201,6 +185,9 @@
     <string name="aura_schedule_simple" translatable="false">Simple</string>
     <string name="aura_schedule_ddim_uniform" translatable="false">DDIM Uniform</string>
     <string name="aura_schedule_beta" translatable="false">Beta</string>
+    <string name="aura_schedule_ays">AYS (Align Your Steps)</string>
+    <string name="aura_schedule_gits">GITS</string>
+    <string name="aura_schedule_bong_tangent">Bong Tangent</string>
 
     <string name="benchmark_eyebrow">LOCAL PERFORMANCE FOLIO</string>
     <string name="benchmark_title">Benchmark</string>
@@ -422,6 +409,8 @@
     <string name="aura_remove_saved_model">Remove selected model from Aura</string>
     <string name="aura_selected_backend">Selected backend</string>
     <string name="aura_lan_note">Send your positive prompt to another FancyAI device. Its local Aura model and generation settings control the result.</string>
+    <string name="aura_nanogpt_backend_note">Generate cloud images with one NanoGPT key. Pick any model from the catalog, including uncensored ones.</string>
+    <string name="aura_nanogpt_models_failed">Could not load NanoGPT image models.</string>
     <string name="aura_lan_client">Use another device</string>
     <string name="aura_lan_host">Share this device</string>
     <string name="aura_lan_host_note">While sharing, devices on your local network can generate images using your local Aura settings. Sharing stops when you exit FancyAI.</string>
@@ -455,14 +444,22 @@
     <string name="aura_converter_target">Output Format</string>
     <string name="aura_converter_target_gguf" translatable="false">GGUF</string>
     <string name="aura_converter_target_mnn" translatable="false">MNN</string>
+    <string name="aura_converter_target_qnn">QNN (NPU)</string>
     <string name="aura_converter_mnn_note">SD 1.5 or SDXL .safetensors → MNN for MediaTek Dimensity (Mali), Google Tensor, Exynos, or Snapdragon via OpenCL/CPU</string>
+    <string name="aura_converter_qnn_note">SD 1.5 or SDXL .safetensors → W8A16 QNN binaries for Qualcomm Snapdragon Hexagon NPU</string>
     <string name="aura_converter_converting_mnn">Converting UNet to MNN format…</string>
+    <string name="aura_converter_converting_qnn">Compiling QNN NPU graphs…</string>
     <string name="aura_converter_quant">Quantization</string>
     <string name="aura_converter_quant_q8">Q8_0 (Recommended, balanced quality &amp; size)</string>
     <string name="aura_converter_quant_q4">Q4_0 (Smallest size &amp; memory)</string>
     <string name="aura_converter_quant_f16">F16 (Lossless half-precision)</string>
     <string name="aura_converter_gguf_note">SD 1.5 or SDXL .safetensors → Quantized GGUF for Snapdragon NPU (HTP), Adreno GPU (OpenCL), or CPU</string>
     <string name="aura_converter_converting_gguf">Quantizing and converting to GGUF (%1$s)…</string>
+    <string name="aura_converter_calibrating_imatrix">Calibrating importance matrix…</string>
+    <string name="aura_converter_imatrix">Imatrix calibration</string>
+    <string name="aura_converter_imatrix_note">Runs a short calibration generation first, then quantizes with weights from this checkpoint\u2019s real activations. Slower: the model is converted twice.</string>
+    <string name="aura_converter_imatrix_prompt">Calibration prompt</string>
+    <string name="aura_converter_imatrix_prompt_default" translatable="false">STOP! Use the prompt from the origonal checkpoint for better outcome</string>
     <string name="aura_conversion_log">Conversion log</string>
     <string name="aura_cancel_conversion">Cancel conversion</string>
     <string name="aura_converter_copying">Copying checkpoint…</string>

@@ -1,8 +1,5 @@
 package com.mrj.fancyai.ui.chat
 
-import com.mrj.fancyai.service.llm.AssistantProtocol
-import com.mrj.fancyai.service.llm.ImagePrompt
-import com.mrj.fancyai.service.llm.LlmRequest
 import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
@@ -14,9 +11,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.mrj.fancyai.R
 import com.mrj.fancyai.engine.LiteRtModel
+import com.mrj.fancyai.service.llm.AssistantProtocol
+import com.mrj.fancyai.service.llm.ImagePrompt
 import com.mrj.fancyai.service.llm.LlmEngineClient
 import com.mrj.fancyai.service.llm.LlmEngineException
 import com.mrj.fancyai.service.llm.LlmInput
+import com.mrj.fancyai.service.llm.LlmRequest
 import com.mrj.fancyai.service.llm.MacroBus
 import com.mrj.fancyai.service.llm.MacroException
 import com.mrj.fancyai.service.llm.generatePromptImage
@@ -36,8 +36,8 @@ import com.mrj.fancyai.ui.settings.activeSystemPrompt
 import com.mrj.fancyai.ui.settings.imageSettings
 import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
-import com.mrj.fancyai.util.AppLog
 import com.mrj.fancyai.ui.vision.messageResource
+import com.mrj.fancyai.util.AppLog
 import com.mrj.fancyai.voice.TtsEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +111,7 @@ internal class ChatController(
     var attachmentError by mutableIntStateOf(0)
     var operationError by mutableIntStateOf(0)
     var operationDetail by mutableStateOf("")
+    var showErrorDialog by mutableStateOf(false)
     var contextUsage by mutableStateOf(0 to 0)
 
     init {
@@ -120,7 +121,14 @@ internal class ChatController(
     fun reportError(message: Int) {
         operationError = message
         operationDetail = ""
+        showErrorDialog = true
         Log.w("Chat", context.applicationContext.getString(message))
+    }
+
+    fun clearError() {
+        operationError = 0
+        operationDetail = ""
+        showErrorDialog = false
     }
 
     fun logLlmError(failure: Throwable, fallback: Int) {
@@ -138,8 +146,6 @@ internal class ChatController(
     fun updateInput(value: String) {
         input = value
         speechError = 0
-        operationError = 0
-        operationDetail = ""
         saveChatDraft(context, character.id, activeChatId, value)
     }
 
@@ -166,6 +172,7 @@ internal class ChatController(
     ) {
         if (!modelAvailable) return
         if (loading || generating || rebuilding) return
+        clearError()
         stopListening()
         stopSpeaking()
         val chatId = conversation.id
@@ -230,6 +237,7 @@ internal class ChatController(
         val conversation = activeConversation ?: return
         val turn = conversation.turns.getOrNull(index) ?: return
         if (loading || generating || rebuilding) return
+        clearError()
         stopListening()
         stopSpeaking()
         generating = true
@@ -247,7 +255,14 @@ internal class ChatController(
                     context.getString(R.string.instructions_requested_image_default),
                 ).orEmpty()
                 val imageInstruction = macros.text(rawInstruction)
-                val systemPrompt = AssistantProtocol.systemInstruction(settings.runtime, macros, AssistantProtocol.identityContext(macros), imageInstruction)
+                val scenarioContext = character.scene.takeIf(String::isNotBlank)?.let { "Scenario:\n${macros.text(it)}" }
+                val recentScene = recentSceneContext(conversation.turns, index, macros, character.name, profile.name.ifBlank { "User" }, firstMessage)
+                val systemPrompt = AssistantProtocol.systemInstruction(
+                    settings.runtime,
+                    macros,
+                    AssistantProtocol.identityContext(macros) + listOfNotNull(scenarioContext, recentScene),
+                    imageInstruction,
+                )
                 val subject = macros.text(currentTurn.replyText.ifBlank { currentTurn.user })
                 val request = LlmRequest(
                     config = settings.imageSettings().sessionConfig(systemPrompt, openingMessage = "", history = emptyList()),
@@ -262,8 +277,6 @@ internal class ChatController(
                     ?: subject
                 currentTurn = currentTurn.copy(
                     assistant = ImagePrompt.swapScenePrompt(currentTurn.assistant, generatedPrompt),
-                    sentAssistant = if (currentTurn.sentAssistant.isEmpty()) currentTurn.sentAssistant
-                        else ImagePrompt.swapScenePrompt(currentTurn.sentAssistant, generatedPrompt),
                 )
                 phase = Phase.GENERATING_IMAGE
                 val image = generatePromptImage(
@@ -424,6 +437,7 @@ internal class ChatController(
     suspend fun load() {
         loading = true
         modelAvailable = false
+        clearError()
         engine.close()
         vision?.close()
         vision = null
@@ -451,7 +465,11 @@ internal class ChatController(
             input = readChatDraft(context, character.id, first.id)
             attachedImagePath = readAttachmentDraft(context, character.id, first.id)
             modelName = settings.engine.name
-            nativeVision = ((settings.engine as? SelectedEngine)?.model as? LiteRtModel)?.supportsVision == true
+            val selectedModel = (settings.engine as? SelectedEngine)?.model
+            nativeVision = (selectedModel as? LiteRtModel)?.supportsVision == true
+            if (selectedModel?.supportsThinking == true) {
+                thinking = true
+            }
             phase = Phase.LOADING
             try {
                 engine.prepare(settings.sessionConfig(AssistantProtocol.systemInstruction(settings.runtime, macros, listOf(activeSystemPrompt(context).instruction)), firstMessage))

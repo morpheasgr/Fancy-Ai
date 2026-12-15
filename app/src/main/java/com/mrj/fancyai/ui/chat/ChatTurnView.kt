@@ -1,5 +1,6 @@
 package com.mrj.fancyai.ui.chat
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,8 +38,8 @@ import com.mrj.fancyai.R
 import com.mrj.fancyai.ui.kit.Artwork
 import com.mrj.fancyai.ui.kit.ImagePromptSection
 import com.mrj.fancyai.ui.kit.MessageImage
-import com.mrj.fancyai.ui.kit.ThoughtProcess
 import com.mrj.fancyai.ui.kit.MessageMarkdown
+import com.mrj.fancyai.ui.kit.ThoughtProcess
 import com.mrj.fancyai.ui.theme.Accent
 import com.mrj.fancyai.ui.theme.AccentSoft
 import com.mrj.fancyai.util.contentImageFile
@@ -76,16 +77,6 @@ internal fun ChatController.UserMessage(
             onClick = { userActionsExpanded = !userActionsExpanded },
         )
     }
-    MessageMarkdown(
-        content = turn.user,
-        style = MaterialTheme.typography.bodyMedium,
-        color = AccentSoft,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    MessageImage(
-        turn.userImagePath,
-        R.string.chat_user_image_description,
-    )
     AnimatedVisibility(visible = userActionsExpanded) {
         MessageActions(
             enabled = !busy && !listening,
@@ -97,6 +88,16 @@ internal fun ChatController.UserMessage(
             onDismiss = { userActionsExpanded = false },
         )
     }
+    MessageMarkdown(
+        content = turn.user,
+        style = MaterialTheme.typography.bodyMedium,
+        color = AccentSoft,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    MessageImage(
+        turn.userImagePath,
+        R.string.chat_user_image_description,
+    )
 }
 
 @Composable
@@ -112,6 +113,12 @@ internal fun ChatController.AssistantMessage(
     }
     val hasReply = replyText.isNotEmpty() || turn.imagePath != null || imagePrompt != null || turn.sudoCommand != null
     var actionsExpanded by remember { mutableStateOf(value = false) }
+    val context = LocalContext.current
+    val defaultContinue = stringResource(R.string.instructions_continue_default)
+    val continueInstruction = remember(context, defaultContinue) {
+        context.getSharedPreferences("assistant_protocol", Context.MODE_PRIVATE)
+            .getString("continue_instruction", defaultContinue).orEmpty().trim()
+    }
     val reply = SpeakingReply(activeChatId, index)
     val speaking = speakingReply == reply
     if (hasReply || turn.channels.isNotEmpty()) {
@@ -133,6 +140,14 @@ internal fun ChatController.AssistantMessage(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = 10.dp),
             )
+            if (character.handle.isNotBlank()) {
+                Text(
+                    text = character.handle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 6.dp),
+                )
+            }
             Spacer(Modifier.weight(1f))
             if (replyText.isNotEmpty()) {
                 ChatIconButton(
@@ -165,6 +180,7 @@ internal fun ChatController.AssistantMessage(
             canRegenerate = canRegenerate,
             onEdit = { editor.open(this@AssistantMessage, index, false, turn.replyText) },
             onRegenerate = { regenerateReply(index) },
+            onContinue = continueInstruction.takeIf(String::isNotEmpty)?.let { { continueStory() } },
             onDelete = { onDelete(index) },
             onGenerateImage = { generateReplyImage(index) },
             onDismiss = { actionsExpanded = false },
@@ -229,6 +245,7 @@ private fun MessageActions(
     onDismiss: () -> Unit,
     showRegenerate: Boolean = true,
     onGenerateImage: (() -> Unit)? = null,
+    onContinue: (() -> Unit)? = null,
 ) {
     Row(
         Modifier
@@ -256,6 +273,18 @@ private fun MessageActions(
                 onClick = {
                     onDismiss()
                     onRegenerate()
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (onContinue != null) {
+            MessageAction(
+                mark = R.drawable.ic_forward,
+                label = stringResource(R.string.chat_message_continue),
+                enabled = enabled && canRegenerate,
+                onClick = {
+                    onDismiss()
+                    onContinue()
                 },
                 modifier = Modifier.weight(1f),
             )

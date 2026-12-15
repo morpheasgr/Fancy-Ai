@@ -31,7 +31,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -60,9 +59,9 @@ import androidx.compose.ui.unit.dp
 import com.mrj.fancyai.R
 import com.mrj.fancyai.service.llm.MacroBus
 import com.mrj.fancyai.ui.characters.toCard
-import com.mrj.fancyai.ui.kit.MessageMarkdown
 import com.mrj.fancyai.ui.kit.ImageGenerationProgress
 import com.mrj.fancyai.ui.kit.MessageImage
+import com.mrj.fancyai.ui.kit.MessageMarkdown
 import com.mrj.fancyai.ui.kit.PostInput
 import com.mrj.fancyai.ui.theme.Accent
 import com.mrj.fancyai.ui.theme.AccentSoft
@@ -333,7 +332,6 @@ private fun BinderMatchDetails(
 }
 
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BinderQuestionnaire(
     value: BinderPreferences,
@@ -374,9 +372,10 @@ internal fun BinderQuestionnaire(
                 )
             }
             val sliderColors = SliderDefaults.colors(thumbColor = AccentSoft, activeTrackColor = Accent, inactiveTrackColor = Hairline)
+            @Suppress("DEPRECATION")
             RangeSlider(
                 value = value.minimumAge.toFloat()..value.maximumAge.toFloat(),
-                onValueChange = { range ->
+                onValueChange = { range: ClosedFloatingPointRange<Float> ->
                     onChange(
                         value.copy(
                             minimumAge = range.start.roundToInt().coerceIn(MINIMUM_AGE, MAXIMUM_AGE),
@@ -387,12 +386,6 @@ internal fun BinderQuestionnaire(
                 valueRange = MINIMUM_AGE.toFloat()..MAXIMUM_AGE.toFloat(),
                 steps = MAXIMUM_AGE - MINIMUM_AGE - 1,
                 colors = sliderColors,
-                track = { state ->
-                    SliderDefaults.Track(
-                        rangeSliderState = state, modifier = Modifier.height(3.dp), colors = sliderColors,
-                        drawStopIndicator = null, drawTick = { _, _ -> }, thumbTrackGapSize = 2.dp,
-                    )
-                },
                 modifier = Modifier.padding(top = 2.dp),
             )
         }

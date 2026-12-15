@@ -11,6 +11,8 @@ internal data class AssistantTurn(
 
 /** Runtime dispatch for turn assembly; each runtime owns its budget and input shape. */
 internal object AssistantProtocol {
+    /** The in-world authority that issues every directive; referencable in prompts as {{government}}. */
+    internal const val GOVERNMENT = "Government"
     fun systemInstruction(
         runtime: LlmRuntime,
         macros: MacroBus,
@@ -33,19 +35,36 @@ internal object AssistantProtocol {
         imagePath: String? = null,
         includeIdentity: Boolean = true,
         triggerMessage: String = message,
+        triggerContext: List<String> = emptyList(),
     ): AssistantTurn {
         return when (runtime) {
-            LlmRuntime.LLAMA -> LlamaAssembly.compile(macros, savedPrompt, message, instructions, context, optionalContext, imagePath, triggerMessage)
-            LlmRuntime.LITERT -> LiteRtAssembly.compile(macros, savedPrompt, message, instructions, context, optionalContext, imagePath, triggerMessage)
-            LlmRuntime.CLOUD -> CloudAssembly.compile(macros, savedPrompt, message, instructions, context, optionalContext, imagePath, includeIdentity, triggerMessage)
+            LlmRuntime.LLAMA -> LlamaAssembly.compile(macros, savedPrompt, message, instructions, context, optionalContext, imagePath, triggerMessage, triggerContext)
+            LlmRuntime.LITERT -> LiteRtAssembly.compile(macros, savedPrompt, message, instructions, context, optionalContext, imagePath, triggerMessage, triggerContext)
+            LlmRuntime.CLOUD -> CloudAssembly.compile(macros, savedPrompt, message, instructions, context, optionalContext, imagePath, includeIdentity, triggerMessage, triggerContext)
         }
     }
 
-    internal const val CHARACTER_CONTEXT = "Character:\nName: {{char}}\nAppearance: {{char.appearance}}\nPersonality: {{char.personality}}\nDescription: {{char.description}}"
-    internal const val USER_CONTEXT = "User:\nName: {{user.name}}\nDescription: {{user.description}}\nAppearance: {{user.appearance}}"
+    fun identityContext(macros: MacroBus): List<String> = buildList {
+        val charName = macros.text("{{char}}").trim()
+        val charLines = buildList {
+            if (charName.isNotEmpty()) add("Name: $charName")
+            macros.text("{{char.appearance}}").trim().takeIf(String::isNotEmpty)?.let { add("Appearance: $it") }
+            macros.text("{{char.personality}}").trim().takeIf(String::isNotEmpty)?.let { add("Personality: $it") }
+            macros.text("{{char.description}}").trim().takeIf(String::isNotEmpty)?.let { add("Description: $it") }
+        }
+        if (charLines.isNotEmpty()) {
+            val header = if (charName.isNotEmpty()) "Character (you, assistant = $charName):" else "Character (you, assistant):"
+            add("$header\n${charLines.joinToString("\n")}")
+        }
+        val userName = macros.text("{{user.name}}").trim().ifEmpty { "User" }
+        val userLines = buildList {
+            add("Name: $userName")
+            macros.text("{{user.description}}").trim().takeIf(String::isNotEmpty)?.let { add("Description: $it") }
+            macros.text("{{user.appearance}}").trim().takeIf(String::isNotEmpty)?.let { add("Appearance: $it") }
+        }
+        add("User (talking to you, user = $userName):\n${userLines.joinToString("\n")}")
+    }
 
-    fun identityContext(macros: MacroBus): List<String> = listOf(
-        macros.text(CHARACTER_CONTEXT),
-        macros.text(USER_CONTEXT),
-    )
+    fun relationshipContext(macros: MacroBus): String? =
+        macros.relationshipsBlock().takeIf(String::isNotBlank)
 }

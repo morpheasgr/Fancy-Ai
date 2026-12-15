@@ -116,6 +116,13 @@
     <string name="aura_random_seed">اختيار عشوائي</string>
     <string name="aura_model_options">خيارات النموذج</string>
     <string name="aura_v_prediction_note">فعّله فقط للنماذج المدرّبة باستخدام V-prediction.</string>
+    <string name="aura_dit_low_ram">وضع الذاكرة المنخفضة</string>
+    <string name="aura_dit_low_ram_summary">بث أوزان DiT من وحدة التخزين في كل خطوة لتقليل استخدام الذاكرة. يحافظ على انخفاض استهلاك الذاكرة، لكن التوليد يكون أبطأ.</string>
+    <string name="aura_sampler_euler_cfg_pp">Euler CFG++</string>
+    <string name="aura_sampler_euler_a_cfg_pp">Euler Ancestral CFG++</string>
+    <string name="aura_schedule_ays">AYS (Align Your Steps)</string>
+    <string name="aura_schedule_gits">GITS</string>
+    <string name="aura_schedule_bong_tangent">Bong Tangent</string>
     <string name="aura_working">Aura يعمل</string>
     <string name="aura_save_failed">تعذّر حفظ الصورة.</string>
     <string name="aura_saved">حُفظت في Pictures/FancyAI.</string>
@@ -398,6 +405,10 @@
     <string name="aura_converter_quant_f16">F16 (دقة كاملة بدون ضغط)</string>
     <string name="aura_converter_gguf_note">تحويل .safetensors لـ SD 1.5 و SDXL إلى GGUF مكمم يعمل على معالج الرسوميات Adreno (OpenCL) أو المعالج</string>
     <string name="aura_converter_converting_gguf">جارٍ التكميم والتحويل إلى GGUF (%1$s)…</string>
+    <string name="aura_converter_calibrating_imatrix">جارٍ معايرة مصفوفة الأهمية…</string>
+    <string name="aura_converter_imatrix">معايرة Imatrix</string>
+    <string name="aura_converter_imatrix_note">يُجري توليد معايرة قصيراً أولاً، ثم يقوم بالتكميم باستخدام الأوزان المستخرجة من التنشيطات الحقيقية لنقطة الفحص هذه. أبطأ: يتم تحويل النموذج مرتين.</string>
+    <string name="aura_converter_imatrix_prompt">موجه المعايرة</string>
     <string name="aura_conversion_log">سجل التحويل</string>
     <string name="aura_cancel_conversion">إلغاء التحويل</string>
     <string name="aura_converter_copying">جارٍ نسخ ملف النموذج…</string>
@@ -471,7 +482,10 @@
     <string name="aura_lora_family">عائلة LoRA</string>
     <string name="aura_lora_move">نقل إلى عائلة أخرى</string>
     <string name="aura_converter_target">تنسيق الإخراج</string>
+    <string name="aura_converter_target_qnn">QNN (NPU)</string>
     <string name="aura_converter_mnn_note">SD 1.5 .safetensors ← MNN لأجهزة MediaTek Dimensity (Mali) وGoogle Tensor وExynos أو Snapdragon عبر OpenCL/CPU</string>
+    <string name="aura_converter_qnn_note">SD 1.5 أو SDXL .safetensors ← ثنائيات QNN W8A16 لمعالج Qualcomm Snapdragon Hexagon NPU</string>
+    <string name="aura_converter_converting_qnn">جارٍ تجميع رسوم QNN NPU…</string>
     <string name="aura_converter_converting_mnn">جارٍ تحويل UNet إلى تنسيق MNN…</string>
     <string name="aura_lora_note">يتم دمج ملفات LoRA ذات الكثافة غير الصفرية في نقطة الفحص أثناء التحويل.</string>
     <string name="aura_remove_lora_message">سيتم حذف ملف LoRA هذا من هذا الجهاز.</string>
@@ -480,4 +494,6 @@
     <string name="aura_upscale_model">نموذج التكبير</string>
     <string name="gallery_upscale_no_model">استورد نموذج تكبير في Aura أولاً.</string>
     <string name="gallery_upscaled">تم حفظ نسخة مكبّرة.</string>
+    <string name="aura_nanogpt_backend_note">أنشئ صورًا سحابية بمفتاح NanoGPT واحد. اختر أي نموذج من الكتالوج، بما في ذلك النماذج غير الخاضعة للرقابة.</string>
+    <string name="aura_nanogpt_models_failed">تعذّر تحميل نماذج صور NanoGPT.</string>
 </resources>

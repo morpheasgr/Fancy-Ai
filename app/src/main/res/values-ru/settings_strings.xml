@@ -7,12 +7,7 @@
     <string name="diagnostics_summary">Управляйте журналами: просматривайте, сохраняйте, отправляйте и удаляйте отчёты.</string>
     <string name="diagnostics_app_log">Журнал приложения</string>
     <string name="diagnostics_app_log_summary">Отправьте это после воспроизведения проблемы с загрузкой, генерацией или другой функцией приложения.</string>
-    <string name="diagnostics_last_crash">Последний сбой</string>
-    <string name="diagnostics_last_crash_summary">Отправьте это, если приложение или движок неожиданно закрылся или перестал отвечать.</string>
-    <string name="diagnostics_device">Диагностика устройства</string>
-    <string name="diagnostics_device_summary">Отправьте это, когда поддержке нужны версия приложения, устройство, память и конфигурация движков.</string>
     <string name="diagnostics_no_logs">Журналы приложения ещё не записаны.</string>
-    <string name="diagnostics_no_crash">Запись о сбое отсутствует.</string>
     <string name="diagnostics_saved">Отчёт сохранён.</string>
     <string name="settings_about">О приложении и поддержка</string>
     <string name="settings_about_summary">Поддержка, полезные ссылки и новости.</string>
@@ -80,13 +75,17 @@
     <string name="cloud_models_section">ДОСТУПНЫЕ МОДЕЛИ</string>
     <string name="cloud_custom">Собственный сервер</string>
     <string name="cloud_deepinfra_summary">Прямой доступ к открытым моделям на серверах DeepInfra.</string>
+    <string name="cloud_nanogpt_summary">Один ключ для нецензурированного чата, зрения, речи и моделей изображений.</string>
     <string name="cloud_openrouter_summary">Единый каталог моделей множества провайдеров.</string>
     <string name="cloud_custom_summary">Ваш собственный сервер в локальной сети или где угодно.</string>
+    <string name="cloud_harness_summary">Бесплатные облачные модели с вызовом инструментов через Kilo Gateway и Pollinations. API-ключ не требуется.</string>
     <string name="cloud_api_key">API-ключ</string>
     <string name="cloud_api_key_optional">Ключ API · необязательно</string>
     <string name="cloud_deepinfra_key_summary">Хранится приватно на этом устройстве и отправляется только в DeepInfra.</string>
+    <string name="cloud_nanogpt_key_summary">Хранится на устройстве приватно и отправляется только в NanoGPT.</string>
     <string name="cloud_openrouter_key_summary">Хранится приватно на этом устройстве и отправляется только в OpenRouter.</string>
     <string name="cloud_custom_key_summary">Оставьте пустым, если ваш сервер не требует аутентификации.</string>
+    <string name="cloud_harness_key_summary">Бесплатный тариф без ключа. API-ключ не требуется.</string>
     <string name="cloud_endpoint">Адрес сервера</string>
     <string name="cloud_endpoint_summary" formatted="false">Введите HTTPS-адрес или HTTP-адрес частной сети: корень сервера, /v1 или /chat/completions.</string>
     <string name="cloud_model_id">ID модели</string>

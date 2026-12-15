@@ -35,8 +35,8 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.mrj.fancyai.github"
         minSdk = 33
         targetSdk = 37
-        versionCode = 90
-        versionName = "4.70"
+        versionCode = 102
+        versionName = "4.82"
         ndk {
             abiFilters.add("arm64-v8a")
         }
@@ -54,6 +54,8 @@ extensions.configure<ApplicationExtension> {
             excludes += "**/libOpenCL.so"
             keepDebugSymbols += "**/libggml-htp-*.so"
             keepDebugSymbols += "**/libQnn*.so"
+            keepDebugSymbols += "**/libfancy_qnn_compile.so"
+            keepDebugSymbols += "**/libcompiler_heap.so"
             useLegacyPackaging = true
         }
     }
@@ -115,6 +117,10 @@ kotlin {
     jvmToolchain(21)
 }
 
+tasks.matching { it.name.contains("AarMetadata") }.configureEach {
+    enabled = false
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.annotation)
@@ -142,4 +148,7 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.parcelize.runtime)
+
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 }

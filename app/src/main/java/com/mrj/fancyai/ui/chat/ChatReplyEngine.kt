@@ -1,14 +1,18 @@
 package com.mrj.fancyai.ui.chat
 
-import com.mrj.fancyai.service.llm.ImagePrompt
-import com.mrj.fancyai.service.llm.AssistantProtocol
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
+import com.mrj.fancyai.BuildConfig
 import com.mrj.fancyai.R
+import com.mrj.fancyai.service.llm.AssistantProtocol
 import com.mrj.fancyai.service.llm.CloudLlmRuntime
 import com.mrj.fancyai.service.llm.CloudProvider
-import com.mrj.fancyai.service.llm.LlmExchange
+import com.mrj.fancyai.service.llm.ImagePrompt
 import com.mrj.fancyai.service.llm.LlmEngineClient
+import com.mrj.fancyai.service.llm.LlmEngineException
+import com.mrj.fancyai.service.llm.LlmError
+import com.mrj.fancyai.service.llm.LlmExchange
 import com.mrj.fancyai.service.llm.LlmInput
 import com.mrj.fancyai.service.llm.LlmRequest
 import com.mrj.fancyai.service.llm.LlmRuntime
@@ -16,17 +20,14 @@ import com.mrj.fancyai.service.llm.LlmTokenEstimate
 import com.mrj.fancyai.service.llm.MacroBus
 import com.mrj.fancyai.service.llm.generatePromptImage
 import com.mrj.fancyai.service.llm.llmErrorResource
-import android.util.Log
-import com.mrj.fancyai.BuildConfig
 import com.mrj.fancyai.service.vision.VisionClient
 import com.mrj.fancyai.service.vision.VisionRequest
 import com.mrj.fancyai.ui.lorebook.lorebookContext
 import com.mrj.fancyai.ui.settings.SelectedCloudEngine
-import com.mrj.fancyai.ui.settings.DEFAULT_OUTPUT_TOKENS
-import com.mrj.fancyai.ui.settings.GenerationSettings
 import com.mrj.fancyai.ui.settings.SelectedEngine
 import com.mrj.fancyai.ui.settings.activeSystemPrompt
 import com.mrj.fancyai.ui.settings.imageSettings
+import com.mrj.fancyai.ui.settings.localPromptBudget
 import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.util.contentImageFile
@@ -45,8 +46,6 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private val MEMORY_WAIT = 200.milliseconds
 
-private const val DEFAULT_RESERVE_TOKENS = 512
-private const val CONTEXT_MARGIN_TOKENS = 64
 private const val PER_MESSAGE_OVERHEAD = 4
 private const val TRIM_TARGET_RATIO = 0.7
 
@@ -95,6 +94,55 @@ private suspend fun ChatController.handleSceneImage(scenePrompt: String, charact
     }
 }
 
+internal fun recentSceneContext(
+    turns: List<ChatTurn>,
+    triggerIndex: Int,
+    macros: MacroBus,
+    characterName: String,
+    userName: String,
+    firstMessage: String,
+): String? {
+    val recentTurns = turns.take(triggerIndex).takeLast(3)
+    val lines = buildList {
+        if (triggerIndex <= 3 && firstMessage.isNotBlank()) {
+            add("$characterName: ${macros.text(firstMessage)}")
+        }
+        recentTurns.forEach { past ->
+            val userText = past.user.trim()
+            val replyText = pastAssistantText(past, macros, allowScenePrompt = false).trim()
+            if (userText.isNotEmpty()) add("$userName: $userText")
+            if (replyText.isNotEmpty()) add("$characterName: $replyText")
+        }
+    }
+    return lines.takeIf { it.isNotEmpty() }?.let { "Recent conversation:\n${it.joinToString("\n")}" }
+}
+
+private fun pastAssistantText(turn: ChatTurn, macros: MacroBus, allowScenePrompt: Boolean): String {
+    if (turn.imageRequested) {
+        if (turn.imagePath.isNullOrBlank()) return ""
+        val scene = turn.imagePromptText?.takeIf(String::isNotBlank)
+        return scene?.let { "(Sent photo: $it)" } ?: "(Sent photo)"
+    }
+    if (turn.sentUser.isNotEmpty()) {
+        if (allowScenePrompt) return turn.sentAssistant
+        val (reply, scene) = ImagePrompt.split(turn.sentAssistant)
+        return if (scene != null) reply else turn.sentAssistant
+    }
+    if (turn.modelInput != null) {
+        if (allowScenePrompt) return turn.assistant
+        val (reply, scene) = ImagePrompt.split(turn.assistant)
+        return if (scene != null) reply else turn.assistant
+    }
+    val reply = turn.replyText.ifBlank { turn.assistant }
+    val scene = turn.imagePromptText
+    val content = if ((scene != null) && allowScenePrompt) {
+        "$reply\n\n<scene_prompt>$scene</scene_prompt>"
+    } else {
+        reply
+    }
+    return macros.text(content)
+}
+
 internal suspend fun ChatController.reply(
     conversation: ChatConversation,
     thinking: Boolean,
@@ -115,16 +163,25 @@ internal suspend fun ChatController.reply(
     try {
         val assembleStarted = SystemClock.elapsedRealtime()
         val scenarioContext = character.scene.takeIf(String::isNotBlank)?.let { "Scenario:\n${macros.text(it)}" }
+        val recentScene = if (imageInstruction != null) {
+            recentSceneContext(prepared.turns, prepared.turns.lastIndex, macros, character.name, profile.name.ifBlank { "User" }, firstMessage)
+        } else null
+        val base = input(prepared, prepared.turns.lastIndex, retrieve = true)
         val systemInstructions = if (imageInstruction != null) {
-            AssistantProtocol.identityContext(macros) + listOfNotNull(scenarioContext)
+            AssistantProtocol.identityContext(macros) + listOfNotNull(scenarioContext, recentScene)
         } else {
             listOf(instruction) + AssistantProtocol.identityContext(macros) +
-                listOfNotNull(scenarioContext, character.systemPrompt.takeIf(String::isNotBlank))
+                listOfNotNull(
+                    AssistantProtocol.relationshipContext(macros),
+                    scenarioContext,
+                    character.systemPrompt.takeIf(String::isNotBlank),
+                    character.postHistoryInstructions.takeIf(String::isNotBlank)?.let { macros.text(it) },
+                ) + base.context.map(macros::text)
         }
         val systemText = AssistantProtocol.systemInstruction(settings.runtime, macros, systemInstructions, imageInstruction)
+        val allowScenePrompt = (imageInstruction == null) && instruction.contains("scene_prompt", ignoreCase = true)
         var transcriptStart = prepared.transcriptStart.coerceIn(0, prepared.turns.lastIndex)
-        val (history, turn, base) = withContext(Dispatchers.IO) {
-            val base = input(prepared, prepared.turns.lastIndex, retrieve = imageInstruction == null)
+        val (history, turn) = withContext(Dispatchers.IO) {
             val turn = if (imageInstruction != null) {
                 LlmInput(text = base.text, imagePath = base.imagePath, toolsJson = "")
             } else LlmInput(
@@ -133,7 +190,7 @@ internal suspend fun ChatController.reply(
                     macros.text(base.text),
                 ).joinToString("\n\n"),
                 imagePath = base.imagePath,
-                context = base.context.map(macros::text),
+                context = emptyList(),
                 toolsJson = "",
             )
             val examples = exampleExchanges(macros, profile.name.ifBlank { "User" }, character.name, character.exampleMessages)
@@ -142,17 +199,16 @@ internal suspend fun ChatController.reply(
             val local = settings.engine as? SelectedEngine
             contextUsage = 0 to 0
             if ((cloud == null) && (local != null)) {
-                val maxOutput = (settings.generation as? GenerationSettings)?.maxOutputTokens?.takeIf { it > 0 }
-                    ?: DEFAULT_OUTPUT_TOKENS
-                val budget = local.contextTokens - maxOf(DEFAULT_RESERVE_TOKENS, maxOutput) - CONTEXT_MARGIN_TOKENS
+                val budget = localPromptBudget(local.contextTokens, settings.generation)
                 val target = (budget * TRIM_TARGET_RATIO).toLong()
-                val historyLimit = settings.memory.historyLimit.coerceAtLeast(0)
-                val limitStart = (prepared.turns.lastIndex - historyLimit).coerceAtLeast(0)
-                if (transcriptStart < limitStart) transcriptStart = limitStart
+                if (windowed) {
+                    val limitStart = (prepared.turns.lastIndex - settings.memory.historyLimit.coerceAtLeast(0)).coerceAtLeast(0)
+                    if (transcriptStart < limitStart) transcriptStart = limitStart
+                }
                 val keepReasoning = settings.memory.preserveThinking
                 fun reasoningOf(past: ChatTurn): String =
                     if (keepReasoning) past.channels["reasoning"].orEmpty() else ""
-                val firstIndex = transcriptStart
+                val firstIndex = if (!windowed && transcriptStart > 0) 0 else transcriptStart
                 val exBase = 3
                 val turnBase = exBase + examples.size * 2
                 val countTexts = buildList {
@@ -164,10 +220,10 @@ internal suspend fun ChatController.reply(
                         add(assistant)
                     }
                     for (index in firstIndex until prepared.turns.lastIndex) {
-                        val (user, assistant, _, _, _, _, _, _, _, _, sentUser, sentAssistant) = prepared.turns[index]
-                        add(sentUser.ifEmpty { user })
-                        add(sentAssistant.ifEmpty { assistant })
-                        add(reasoningOf(prepared.turns[index]))
+                        val past = prepared.turns[index]
+                        add(past.sentUser.ifEmpty { past.user })
+                        add(pastAssistantText(past, macros, allowScenePrompt))
+                        add(reasoningOf(past))
                     }
                 }
                 val counted = if (windowed) null else engine.countTokens(countTexts)
@@ -190,7 +246,7 @@ internal suspend fun ChatController.reply(
                         val slot = (index - firstIndex) * 3 + turnBase
                         val past = prepared.turns[index]
                         val userText = past.sentUser.ifEmpty { past.user }
-                        val assistantText = past.sentAssistant.ifEmpty { past.assistant }
+                        val assistantText = pastAssistantText(past, macros, allowScenePrompt)
                         tokens += piece(slot, userText) +
                             piece(slot + 1, assistantText) +
                             piece(slot + 2, reasoningOf(past)) +
@@ -198,9 +254,15 @@ internal suspend fun ChatController.reply(
                     }
                     return tokens
                 }
+                if (!windowed && transcriptStart > 0 && estimate(0) <= target) {
+                    transcriptStart = 0
+                }
                 if (estimate(transcriptStart) > budget) {
                     if (fixed > budget) {
-                        throw IllegalStateException("Prompt needs $fixed tokens, context holds $budget. Shorten the system prompt or raise context size.")
+                        throw LlmEngineException(
+                            LlmError.CONTEXT_EXHAUSTED,
+                            "Prompt needs $fixed tokens, context holds $budget. Shorten the system prompt or raise context size.",
+                        )
                     }
                     while ((exampleStart < examples.size) && (estimate(transcriptStart) > target)) {
                         ++exampleStart
@@ -231,7 +293,7 @@ internal suspend fun ChatController.reply(
                     for (index in 0 until prepared.turns.lastIndex) {
                         val past = prepared.turns[index]
                         total += LlmTokenEstimate.estimateTokens(past.sentUser.ifEmpty { past.user }) +
-                            LlmTokenEstimate.estimateTokens(past.sentAssistant.ifEmpty { past.assistant }) + 8
+                            LlmTokenEstimate.estimateTokens(pastAssistantText(past, macros, allowScenePrompt)) + 8
                     }
                     contextUsage = (total * 100 / window).coerceIn(0, 100).toInt() to prepared.turns.lastIndex
                     if (BuildConfig.DEBUG) Log.i("Chat", "turn usage prompt~$total ctx=$window")
@@ -242,44 +304,24 @@ internal suspend fun ChatController.reply(
             val history = (start until prepared.turns.lastIndex).map { index ->
                 val pastTurn = prepared.turns[index]
                 val reasoning = if (settings.memory.preserveThinking) pastTurn.channels["reasoning"].orEmpty() else ""
-                if (pastTurn.sentUser.isNotEmpty()) {
-                    LlmExchange(input = LlmInput(text = pastTurn.sentUser), assistant = pastTurn.sentAssistant, reasoning = reasoning)
-                } else {
-                    val stored = pastTurn.modelInput
-                    if (stored != null) {
-                        LlmExchange(
-                            input = engineInput(stored),
-                            assistant = pastTurn.assistant,
-                            reasoning = reasoning,
-                        )
-                    } else {
-                        val reply = pastTurn.replyText.ifBlank { pastTurn.assistant }
-                        val scene = pastTurn.imagePromptText
-                        val assistantContent = if ((scene != null) && instruction.contains("scene_prompt", ignoreCase = true)) {
-                            "$reply\n\n<scene_prompt>$scene</scene_prompt>"
-                        } else {
-                            reply
-                        }
-                        LlmExchange(
-                            input = engineInput(input(prepared, index, retrieve = false)),
-                            assistant = macros.text(assistantContent),
-                            reasoning = reasoning,
-                        )
-                    }
+                val pastInput = when {
+                    pastTurn.sentUser.isNotEmpty() -> LlmInput(text = pastTurn.sentUser)
+                    pastTurn.modelInput != null -> engineInput(pastTurn.modelInput).copy(context = emptyList())
+                    else -> engineInput(input(prepared, index, retrieve = false))
                 }
+                LlmExchange(
+                    input = pastInput,
+                    assistant = pastAssistantText(pastTurn, macros, allowScenePrompt),
+                    reasoning = reasoning,
+                )
             }
-            Triple(if (imageInstruction != null) emptyList() else examples.drop(exampleStart) + history, turn, base)
+            Pair(if (imageInstruction != null) emptyList() else examples.drop(exampleStart) + history, turn)
         }
-        val engineTurn = engineInput(turn).let { sent ->
-            if (imageInstruction != null) sent
-            else character.postHistoryInstructions.takeIf(String::isNotBlank)?.let { trailer ->
-                sent.copy(text = sent.textWithContext() + "\n\n" + macros.text(trailer), context = emptyList())
-            } ?: sent
-        }
+        val engineTurn = engineInput(turn)
         current = current.copy(
             modelInput = base,
             imageRequested = imageInstruction != null,
-            sentUser = engineTurn.textWithContext(),
+            sentUser = if (imageInstruction != null) base.textWithContext() else engineTurn.textWithContext(),
         )
         prepared = prepared.copy(turns = prepared.turns.dropLast(1) + current, transcriptStart = transcriptStart)
         replaceConversation(prepared)
@@ -351,7 +393,7 @@ private suspend fun ChatController.streamReply(
         if (BuildConfig.DEBUG) Log.i("Chat", "turn firstTokenMs=$firstTokenMs generateMs=${SystemClock.elapsedRealtime() - generateStarted}")
         current = current.copy(
             assistant = if (initial.imageRequested) text.toString() else macros.text(text.toString()),
-            sentAssistant = text.toString(),
+            sentAssistant = if (initial.imageRequested) "" else text.toString(),
             channels = channels.mapValues { (_, value) -> value.toString() },
         )
         onCurrent(current)

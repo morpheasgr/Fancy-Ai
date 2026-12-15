@@ -4,14 +4,14 @@ import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.LocaleConfig
 import android.app.LocaleManager
-import android.os.Environment
-import android.os.LocaleList
-import android.os.PowerManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Environment
+import android.os.LocaleList
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
@@ -44,8 +44,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,8 +69,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -89,13 +89,13 @@ import com.mrj.fancyai.ui.shell.KEY_HF_MIRROR
 import com.mrj.fancyai.ui.shell.KEY_RAM_MONITOR
 import com.mrj.fancyai.ui.theme.AccentSoft
 import com.mrj.fancyai.ui.theme.Ink
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun DiagnosticsScreen(onBack: () -> Unit) {
@@ -188,9 +188,12 @@ internal fun InstructionsScreen(onBack: () -> Unit) {
     var assistantInstruction by remember(context) { mutableStateOf(readAssistantInstruction(context)) }
     val preferences = remember(context) { context.getSharedPreferences("assistant_protocol", Context.MODE_PRIVATE) }
     val defaultImageInstruction = stringResource(R.string.instructions_requested_image_default)
+    val defaultAssistantInstruction = stringResource(R.string.instructions_assistant_default)
     val defaultImageTriggers = stringResource(R.string.instructions_image_triggers_default)
+    val defaultContinue = stringResource(R.string.instructions_continue_default)
     var requestedImageInstruction by remember(preferences, defaultImageInstruction) { mutableStateOf(preferences.getString("requested_image_instruction", defaultImageInstruction).orEmpty()) }
     var imageTriggers by remember(preferences, defaultImageTriggers) { mutableStateOf(preferences.getString("image_triggers", defaultImageTriggers).orEmpty()) }
+    var continueInstruction by remember(preferences, defaultContinue) { mutableStateOf(preferences.getString("continue_instruction", defaultContinue).orEmpty()) }
 
 
     Column(Modifier.fillMaxSize()
@@ -207,6 +210,10 @@ internal fun InstructionsScreen(onBack: () -> Unit) {
                     modifier = Modifier.padding(top = 10.dp),
                     onValueChange = { value -> assistantInstruction = value; saveAssistantInstruction(context, value) },
                 )
+                TextButton(onClick = {
+                    assistantInstruction = defaultAssistantInstruction
+                    preferences.edit { remove("instruction") }
+                }) { Text(stringResource(R.string.action_reset_prompt)) }
             }
             item {
                 Text(stringResource(R.string.instructions_requested_image), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 20.dp))
@@ -216,6 +223,17 @@ internal fun InstructionsScreen(onBack: () -> Unit) {
                 TextButton(onClick = {
                     requestedImageInstruction = defaultImageInstruction
                     preferences.edit { remove("requested_image_instruction") }
+                }) { Text(stringResource(R.string.action_reset_prompt)) }
+            }
+            item {
+                Text(stringResource(R.string.instructions_continue), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 20.dp))
+                Text(stringResource(R.string.instructions_continue_explanation), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PostInput(value = continueInstruction, hint = stringResource(R.string.instructions_continue),
+                    modifier = Modifier.padding(top = 8.dp).heightIn(min = 96.dp, max = 200.dp),
+                    onValueChange = { continueInstruction = it; preferences.edit { putString("continue_instruction", it) } })
+                TextButton(onClick = {
+                    continueInstruction = defaultContinue
+                    preferences.edit { remove("continue_instruction") }
                 }) { Text(stringResource(R.string.action_reset_prompt)) }
             }
             item {

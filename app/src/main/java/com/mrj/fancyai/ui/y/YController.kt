@@ -22,10 +22,11 @@ import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.characters.availableCharacters
 import com.mrj.fancyai.ui.kit.capitalizeFirstVisibleLetter
+import com.mrj.fancyai.ui.lorebook.lorebookContext
 import com.mrj.fancyai.ui.profile.userProfile
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
-import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.ui.social.AutomaticSocialPosts
 import com.mrj.fancyai.ui.social.SocialComment
@@ -117,6 +118,7 @@ internal class YController(
                 AutomaticSocialPosts.awaitManualTurn()
                 generationJob?.join()
                 replyJob?.join()
+                removed.forEach { deleteSocialPostMemories(app, DIRECTORY, it.id, it.characterId) }
                 withContext(Dispatchers.IO) {
                     val folder = File(app.filesDir, DIRECTORY)
                     deleteReferencedImages(app, folder)
@@ -124,7 +126,6 @@ internal class YController(
                     val preferences = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
                     preferences.edit { preferences.all.keys.filter { it.startsWith(KEY_COMMENT_DRAFT_PREFIX) }.forEach(::remove) }
                 }
-                removed.forEach { deleteSocialPostMemories(app, DIRECTORY, it.id, it.characterId) }
                 posts = emptyList()
                 commentCounts = emptyMap()
                 openThread = null
@@ -143,13 +144,13 @@ internal class YController(
                 AutomaticSocialPosts.awaitManualTurn()
                 generationJob?.join()
                 replyJob?.join()
+                deleteSocialPostMemories(app, DIRECTORY, post.id, post.characterId)
                 withContext(Dispatchers.IO) {
                     val folder = File(File(app.filesDir, DIRECTORY), post.id)
                     deleteReferencedImages(app, folder)
                     folder.deleteRecursively()
                     app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit { remove(KEY_COMMENT_DRAFT_PREFIX + post.id) }
                 }
-                deleteSocialPostMemories(app, DIRECTORY, post.id, post.characterId)
                 posts = posts.filterNot { it.id == post.id }
                 commentCounts -= post.id
                 if (openThread?.id == post.id) {
@@ -306,10 +307,14 @@ internal class YController(
                 val savedComments = withContext(Dispatchers.IO) {
                     readSocialComments(app.filesDir, DIRECTORY, post.id)
                 }
+                val postContext = listOfNotNull(
+                    "Y (Twitter/X-style feed) post by ${post.characterName} (${post.authorHandle}):\n${post.text}",
+                    post.imagePrompt.takeIf(String::isNotBlank)?.let { "Attached image description:\n$it" },
+                ).joinToString("\n\n")
                 runSocialCharacterReplies(
                     DIRECTORY, targets, savedComments, userComment, latestUserText, settings, active,
                     macros = { character -> MacroBus(app, character, profile) },
-                    post = "Y post by ${post.characterName} (${post.authorHandle}):\n${post.text}",
+                    post = postContext,
                     thinking = thinking,
                     onCharacter = { character ->
                         imageProgress = null
@@ -377,13 +382,17 @@ internal suspend fun generateYDraft(
         val settings = LlmSettingsStore.snapshot(app)
             ?: throw MacroException(R.string.social_no_engine, "No engine selected")
         val bus = MacroBus(app, author)
-
+        val lore = lorebookContext(app, author, bus.text("{{char}}"))
+        val memories = CharacterMemory(app, author.id).recall(postPrompt, newConversation = false)
         LlmRequest(
-            config = settings.appSettings().sessionConfig(systemInstruction = AssistantProtocol.systemInstruction(settings.runtime, bus, listOf(postPrompt))),
-            input = LlmInput(
-                text = bus.text("{{char}}"),
-                context = CharacterMemory(app, author.id).recall(postPrompt, newConversation = true),
+            config = settings.appSettings().sessionConfig(
+                systemInstruction = AssistantProtocol.systemInstruction(
+                    settings.runtime,
+                    bus,
+                    listOfNotNull(postPrompt, lore) + memories,
+                ),
             ),
+            input = LlmInput(),
             thinking = thinking,
         )
     }

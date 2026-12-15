@@ -114,6 +114,13 @@
     <string name="aura_random_seed">СЛУЧАЙНОЕ ЗНАЧЕНИЕ</string>
     <string name="aura_model_options">ПАРАМЕТРЫ МОДЕЛИ</string>
     <string name="aura_v_prediction_note">Включайте только для модели, обученной с V-prediction.</string>
+    <string name="aura_dit_low_ram">Режим экономии памяти</string>
+    <string name="aura_dit_low_ram_summary">Потоково загружает веса DiT из накопителя на каждом шаге для минимизации использования ОЗУ. Снижает расход памяти, но замедляет генерацию.</string>
+    <string name="aura_sampler_euler_cfg_pp">Euler CFG++</string>
+    <string name="aura_sampler_euler_a_cfg_pp">Euler Ancestral CFG++</string>
+    <string name="aura_schedule_ays">AYS (Align Your Steps)</string>
+    <string name="aura_schedule_gits">GITS</string>
+    <string name="aura_schedule_bong_tangent">Bong Tangent</string>
     <string name="aura_working">Aura работает</string>
     <string name="aura_save_failed">Не удалось сохранить изображение.</string>
     <string name="aura_saved">Сохранено в Pictures/FancyAI.</string>
@@ -380,6 +387,10 @@
     <string name="aura_converter_quant_f16">F16 (Без потерь, FP16)</string>
     <string name="aura_converter_gguf_note">SD 1.5 или SDXL .safetensors → Квантованный GGUF для Adreno GPU (OpenCL) или CPU</string>
     <string name="aura_converter_converting_gguf">Квантование и конвертация в GGUF (%1$s)…</string>
+    <string name="aura_converter_calibrating_imatrix">Калибровка матрицы важности…</string>
+    <string name="aura_converter_imatrix">Калибровка Imatrix</string>
+    <string name="aura_converter_imatrix_note">Сначала запускает короткую генерацию калибровки, затем квантует с весами из реальных активаций этого чекпоинта. Медленнее: модель конвертируется дважды.</string>
+    <string name="aura_converter_imatrix_prompt">Промпт калибровки</string>
     <string name="aura_conversion_log">Журнал конвертации</string>
     <string name="aura_cancel_conversion">Отменить конвертацию</string>
     <string name="aura_converter_copying">Копирование чекпойнта…</string>
@@ -453,7 +464,10 @@
     <string name="aura_lora_family">Семейство LoRA</string>
     <string name="aura_lora_move">Переместить в другое семейство</string>
     <string name="aura_converter_target">Формат вывода</string>
+    <string name="aura_converter_target_qnn">QNN (NPU)</string>
     <string name="aura_converter_mnn_note">SD 1.5 .safetensors → MNN для MediaTek Dimensity (Mali), Google Tensor, Exynos или Snapdragon через OpenCL/CPU</string>
+    <string name="aura_converter_qnn_note">SD 1.5 или SDXL .safetensors → бинарники QNN W8A16 для Qualcomm Snapdragon Hexagon NPU</string>
+    <string name="aura_converter_converting_qnn">Компиляция графов QNN NPU…</string>
     <string name="aura_converter_converting_mnn">Преобразование UNet в формат MNN…</string>
     <string name="aura_lora_note">LoRA с ненулевой силой объединяются с чекпоинтом во время конвертации.</string>
     <string name="aura_remove_lora_message">Этот файл LoRA будет удален с этого устройства.</string>
@@ -462,4 +476,6 @@
     <string name="aura_upscale_model">Модель апскейла</string>
     <string name="gallery_upscale_no_model">Сначала импортируйте модель апскейла в Aura.</string>
     <string name="gallery_upscaled">Увеличенная копия сохранена.</string>
+    <string name="aura_nanogpt_backend_note">Создавайте облачные изображения с одним ключом NanoGPT. Выбирайте любую модель из каталога, включая нецензурированные.</string>
+    <string name="aura_nanogpt_models_failed">Не удалось загрузить модели изображений NanoGPT.</string>
 </resources>

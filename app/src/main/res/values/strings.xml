@@ -26,8 +26,8 @@
     <string name="home_apps">APPS</string>
     <string name="home_category_people">People</string>
     <string name="label_social">Social</string>
+    <string name="home_category_entertainment">Entertainment</string>
     <string name="home_category_tools">Tools</string>
-    <string name="home_category_play">Play</string>
     <string name="home_category_system">System</string>
     <string name="status_ready">READY</string>
     <string name="home_app_chat">Chat</string>
@@ -192,6 +192,8 @@
     <string name="memory_enabled_summary">Use this character’s shared memories across conversations, groups, games, and social apps.</string>
     <string name="memory_autocollect">Auto collect</string>
     <string name="memory_autocollect_summary">Create memories from completed conversations.</string>
+    <string name="memory_summarize">Summarize memories</string>
+    <string name="memory_summarizing">Summarizing %1$d of %2$d…</string>
     <string name="memory_empty">No memories saved for this character yet.</string>
     <string name="memory_recall_latest">Recall latest</string>
     <string name="memory_recall_latest_summary">Include the newest memory when a conversation starts.</string>
@@ -239,6 +241,7 @@
     <string name="chat_waking_message">One moment. I’m putting the lights on.</string>
     <string name="chat_empty_message" translatable="false">You have my attention.</string>
     <string name="chat_engine_failed">I couldn’t wake the selected engine.</string>
+    <string name="chat_error_title">Request failed</string>
     <string name="chat_retry_engine">Retry engine</string>
     <string name="chat_thinking">THINK</string>
     <string name="chat_thought_process">THOUGHT PROCESS</string>
@@ -267,6 +270,7 @@
     <string name="chat_user_message">Message</string>
     <string name="chat_message_reply">Reply</string>
     <string name="chat_message_regenerate">Regenerate</string>
+    <string name="chat_message_continue">Continue the story</string>
     <string name="chat_message_delete_title">Delete from here?</string>
     <string name="chat_message_delete_body">This message and every message after it will be removed.</string>
     <string name="chats_title">Chats</string>
@@ -291,6 +295,18 @@
     <string name="label_character">Character</string>
     <string name="character_tab_card">CARD</string>
     <string name="character_tab_look">LOOK</string>
+    <string name="character_tab_relationships">RELATIONSHIPS</string>
+    <string name="character_rel_user_to_char">USER TO CHARACTER</string>
+    <string name="character_rel_user_to_char_hint">How the user is related to and acts toward {{char}}</string>
+    <string name="character_rel_char_to_user">CHARACTER TO USER</string>
+    <string name="character_rel_char_to_user_hint">How {{char}} is related to and views {{user}}</string>
+    <string name="character_rel_char_to_char">CHARACTERS TO CHARACTERS</string>
+    <string name="character_rel_target_character">CHARACTER</string>
+    <string name="character_rel_pick_character">Select a character</string>
+    <string name="character_rel_no_other_characters">No other characters available</string>
+    <string name="character_rel_char_to_char_relation">RELATIONSHIP</string>
+    <string name="character_rel_char_to_char_hint">Who this character is to {{char}} and their dynamic</string>
+    <string name="character_rel_add">ADD CHARACTER RELATIONSHIP</string>
     <string name="character_card_section">CHARACTER CARD</string>
     <string name="character_images_section">PORTRAIT &amp; SCENE</string>
     <string name="character_rebbit_summary">Allow this character to create posts on Rebbit.</string>
@@ -490,6 +506,9 @@
     <string name="session_exit_message">Leaving closes this session. Returning may require loading the model again.</string>
     <string name="character_avatar_appearance_required">Add an appearance before generating the avatar.</string>
     <string name="instructions_requested_image">Requested Image Prompt</string>
+    <string name="instructions_continue">Continuation</string>
+    <string name="instructions_continue_explanation">Instruction sent when you tap Continue on the latest message. Write it in the language of your chats; leave blank to hide Continue.</string>
+    <string name="instructions_continue_default" translatable="false">(Out Of Context: Continue without repeating yourself, advance the story)</string>
     <string name="instructions_image_triggers">IMAGE TRIGGERS</string>
     <string name="instructions_image_triggers_explanation">One phrase per line. Matching ignores letter case. Add phrases in your language; leave blank to disable triggers.</string>
     <string name="instructions_image_triggers_default">send a pic\nsend me a pic\nsend a picture\nsend me a picture\nsend an image\nsend me an image\nshow me a pic\nshow me a picture\ntake a selfie\nsend a selfie\nsend me a selfie\ngenerate an image</string>
@@ -505,6 +524,27 @@
     <string name="chat_terminal_success">Success</string>
     <string name="chat_terminal_copy_output">COPY OUTPUT</string>
     <string name="chat_terminal_copied">COPIED</string>
+    <string name="agents_title">Agents</string>
+    <string name="agents_hint">Describe a task. The agent runs shell, file, and web tools in a private workspace (and your phone storage) and reports back here.</string>
+    <string name="agents_input_hint">Describe a task…</string>
+    <string name="agents_stop">STOP</string>
+    <string name="agents_new_session">New session</string>
+    <string name="agents_sessions">Sessions</string>
+    <string name="agents_no_sessions">No sessions yet.</string>
+    <string name="agents_delete_session">Delete session</string>
+    <string name="agents_model_missing">No model selected. Pick a model in Settings.</string>
+    <string name="agents_compact_nothing">Nothing to compact yet.</string>
+    <string name="agents_enable_shizuku">Enable Shizuku (ADB)</string>
+    <string name="agents_disable_shizuku">Disable Shizuku (ADB)</string>
+    <string name="agents_authorize_shizuku">Authorize Shizuku</string>
+    <string name="agents_shizuku_not_running">Shizuku: Not running</string>
+    <string name="agents_shizuku_not_installed">Shizuku: Not installed</string>
+    <string name="agents_enable_root">Enable Root (su_bash)</string>
+    <string name="agents_disable_root">Disable Root (su_bash)</string>
+    <plurals name="agents_round_limit">
+        <item quantity="one">Stopped after %1$d tool round. Continue with a follow-up message or start a new session.</item>
+        <item quantity="other">Stopped after %1$d tool rounds. Continue with a follow-up message or start a new session.</item>
+    </plurals>
     <string name="chat_terminal_send_to_root">PASTE TO ROOT</string>
     <string name="chat_terminal_open_full">OPEN IN TERMINAL</string>
     <string name="chat_terminal_input_placeholder">Type input to terminal…</string>
@@ -514,4 +554,57 @@
     <string name="chat_terminal_key_interrupt" translatable="false">⌃C</string>
     <string name="chat_terminal_key_up" translatable="false">↑</string>
     <string name="chat_terminal_key_down" translatable="false">↓</string>
+
+    <string name="home_app_video_generation">Video Generation</string>
+    <string name="video_eyebrow">CLOUD VIDEO STUDIO</string>
+    <string name="video_choose_model">Choose a video model</string>
+    <string name="video_provider_section">PROVIDER</string>
+    <string name="video_frames_section">FRAMES (OPTIONAL)</string>
+    <string name="video_frames_note">Leave empty for text-to-video, or attach a start frame for image-to-video.</string>
+    <string name="video_first_frame">Start frame</string>
+    <string name="video_last_frame">End frame</string>
+    <string name="video_choose_frame">Tap to pick image</string>
+    <string name="video_clear_frame">Remove frame</string>
+    <string name="video_duration">Duration</string>
+    <string name="video_duration_seconds">%1$ds</string>
+    <string name="video_resolution">Resolution</string>
+    <string name="video_aspect_ratio">Aspect ratio</string>
+    <string name="video_generate_audio">Generate audio</string>
+    <string name="video_generate_audio_summary">Include synchronized sound when supported by the model.</string>
+    <string name="video_estimated_cost">Estimated cost: %1$s</string>
+    <string name="video_submitting">Submitting video job…</string>
+    <string name="video_polling">Generating video…</string>
+    <string name="video_downloading">Downloading video…</string>
+    <string name="video_saved_to_gallery">Saved to App Gallery</string>
+    <string name="video_fullscreen">Fullscreen</string>
+    <string name="video_pricing_section">PRICING</string>
+    <string name="video_capabilities_section">CAPABILITIES</string>
+    <string name="video_supports_t2v">Text-to-Video</string>
+    <string name="video_supports_i2v">Image-to-Video</string>
+    <string name="video_supports_audio">Audio</string>
+    <string name="video_cost_reported">Cost: %1$s</string>
+    <string name="video_generation_failed">Video generation failed.</string>
+    <string name="video_stopped">Video generation stopped.</string>
+    <string name="video_exported">Video exported</string>
+    <string name="video_deleted">Video deleted</string>
+    <string name="video_delete_title">Delete this video?</string>
+    <string name="video_delete_message">This permanently removes the video and its generation details from the private archive.</string>
+    <string name="gallery_share_video">Share video</string>
+    <string name="gallery_details_duration">DURATION</string>
+    <string name="gallery_details_provider">PROVIDER</string>
+    <string name="gallery_details_resolution">RESOLUTION</string>
+    <string name="gallery_details_aspect_ratio">ASPECT RATIO</string>
+    <string name="gallery_details_audio">AUDIO</string>
+    <string name="gallery_details_cost">COST</string>
+    <string name="gallery_audio_on">Included</string>
+    <string name="gallery_audio_off">Silent</string>
+    <string name="video_model_section">VIDEO MODEL</string>
+    <string name="video_prompt_section">YOUR VIDEO</string>
+    <string name="video_prompt">Video prompt</string>
+    <string name="video_result_section">CREATED VIDEO</string>
+    <string name="video_create">CREATE VIDEO</string>
+    <string name="video_parameters_section">PARAMETERS</string>
+    <string name="video_frame_required_note">This image-to-video model requires a start frame image.</string>
+    <string name="video_refresh_prompt">Refresh the model list to browse available video models, capabilities, and pricing.</string>
+    <string name="video_no_pricing_details">No detailed pricing breakdown reported.</string>
 </resources>

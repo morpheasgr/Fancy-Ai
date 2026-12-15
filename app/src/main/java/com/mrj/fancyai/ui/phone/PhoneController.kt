@@ -20,6 +20,7 @@ import com.mrj.fancyai.service.llm.LlmExchange
 import com.mrj.fancyai.service.llm.LlmRequest
 import com.mrj.fancyai.service.llm.MacroBus
 import com.mrj.fancyai.service.llm.generatePromptImage
+import com.mrj.fancyai.service.llm.llmErrorResource
 import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.service.voice.VoiceTtsEngine
 import com.mrj.fancyai.ui.characters.CharacterCard
@@ -29,8 +30,8 @@ import com.mrj.fancyai.ui.profile.UserProfile
 import com.mrj.fancyai.ui.settings.LlmSettings
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
 import com.mrj.fancyai.ui.settings.VoiceEngineFactory
-import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.util.writeAtomicFile
 import com.mrj.fancyai.voice.SpeechRecognitionException
@@ -251,6 +252,9 @@ internal class PhoneController(
             runConversation(run, activeSession)
         } catch (cancelled: CancellationException) {
             if (currentCoroutineContext()[Job]?.isActive != false) throw cancelled
+        } catch (failure: Exception) {
+            com.mrj.fancyai.util.AppLog.write(android.util.Log.ERROR, "Phone", "Call failed", failure)
+            error.intValue = llmErrorResource(failure, R.string.chat_engine_failed)
         } finally {
             finishCall(run, history, turns, session, historySaved)
         }
@@ -263,7 +267,13 @@ internal class PhoneController(
         memory: CharacterMemory,
     ): CallSession {
         val settings = withContext(Dispatchers.IO) { checkNotNull(LlmSettingsStore.snapshot(context)) }
-        val initialTurn = AssistantProtocol.compile(settings.runtime, macros = macros, instructions = listOf(PHONE_INSTRUCTION), message = "")
+        val initialTurn = AssistantProtocol.compile(
+            settings.runtime,
+            macros = macros,
+            instructions = listOf(PHONE_INSTRUCTION),
+            message = "",
+            context = listOfNotNull(AssistantProtocol.relationshipContext(macros)),
+        )
         val runtime = runtimeRef.get() ?: LlmEngineClient(context).also(runtimeRef::set)
         runtime.prepare(settings.appSettings().sessionConfig(initialTurn.systemInstruction, firstMessage))
         val tts = VoiceEngineFactory.tts(context, character.id)
@@ -309,6 +319,7 @@ internal class PhoneController(
                 instructions = listOf(PHONE_INSTRUCTION),
                 message = message,
                 context = listOfNotNull(
+                    AssistantProtocol.relationshipContext(session.macros),
                     character.scene.takeIf(String::isNotBlank)?.let { "Scenario:\n${session.macros.text(it)}" },
                 ),
                 optionalContext = listOf(contextBlocks) + memories,
@@ -352,6 +363,9 @@ internal class PhoneController(
             completed = true
         } catch (cancelled: CancellationException) {
             if (currentCoroutineContext()[Job]?.isActive == false) throw cancelled
+        } catch (failure: Exception) {
+            com.mrj.fancyai.util.AppLog.write(android.util.Log.ERROR, "Phone", "Reply generation failed", failure)
+            error.intValue = llmErrorResource(failure, R.string.chat_engine_failed)
         } finally {
             if (reply.isNotBlank()) {
                 session.exchanges += LlmExchange(assistantTurn.input, session.macros.text(reply.toString()))

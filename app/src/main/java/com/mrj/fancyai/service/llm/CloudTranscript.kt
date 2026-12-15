@@ -27,14 +27,16 @@ object CloudTranscript {
         }
         config.history.forEach { exchange ->
             add(userPart(exchange.input, imageUrl))
-            exchange.assistant.takeIf(String::isNotBlank)?.let {
-                add(buildJsonObject {
-                    put("role", "assistant")
-                    put("content", JsonPrimitive(it))
-                })
-            }
+            val assistantText = exchange.assistant.ifBlank { "Tool invocation completed." }
+            add(buildJsonObject {
+                put("role", "assistant")
+                put("content", JsonPrimitive(assistantText))
+            })
         }
-        add(userPart(input, imageUrl))
+        // The user turn exists only when the user actually spoke: with nothing in it, the request stays system-only.
+        if (input.text.isNotBlank() || input.imagePath != null || input.responseFormat.isNotBlank()) {
+            add(userPart(input, imageUrl))
+        }
     }
 
     private fun userPart(input: LlmInput, imageUrl: (String) -> String) = buildJsonObject {

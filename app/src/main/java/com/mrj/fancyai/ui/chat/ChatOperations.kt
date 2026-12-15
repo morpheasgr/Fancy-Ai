@@ -2,6 +2,7 @@ package com.mrj.fancyai.ui.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import com.mrj.fancyai.R
 import com.mrj.fancyai.ui.characters.randomGreeting
@@ -23,6 +24,7 @@ internal fun ChatController.selectConversation(conversation: ChatConversation) {
     stopListening()
     stopSpeaking()
     speechError = 0
+    clearError()
     activeChatId = conversation.id
     firstMessage = macros.text(conversation.openingMessage ?: character.firstMessage)
     input = readChatDraft(context, character.id, conversation.id)
@@ -99,6 +101,7 @@ internal fun ChatController.deleteConversation(id: String) {
 
 internal fun ChatController.retryEngine() {
     if (loading || rebuilding || generating) return
+    clearError()
     stopListening()
     stopSpeaking()
     loading = true
@@ -113,6 +116,15 @@ internal fun ChatController.send() {
     val image = attachedImagePath
     if (message.isEmpty() && image == null) return
     startReply(conversation, message, imagePath = image, rebuild = false)
+}
+
+internal fun ChatController.continueStory() {
+    val conversation = activeConversation ?: return
+    if (generating || rebuilding || importingImage) return
+    val instruction = context.getSharedPreferences("assistant_protocol", Context.MODE_PRIVATE)
+        .getString("continue_instruction", context.getString(R.string.instructions_continue_default)).orEmpty().trim()
+    if (instruction.isEmpty()) return
+    startReply(conversation, macros.text(instruction), rebuild = false)
 }
 
 internal fun ChatController.copyMessage(message: String) {

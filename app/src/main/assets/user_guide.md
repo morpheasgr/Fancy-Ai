@@ -33,7 +33,7 @@ To prevent native C++ engine allocations (which can consume 4–12 GB of unified
 | Process Identifier  | Manifest Registration       | Technology & Runtime                                     | Responsibilities                                                                                                                                                   |
 |---------------------|-----------------------------|----------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Main UI Process** | `com.mrj.fancyai`           | Jetpack Compose, Kotlin Coroutines, Room SQLite          | Renders all UI screens, handles back navigation, manages conversation databases, executes SAF file exports, and coordinates background jobs.                       |
-| **Engine Process**  | `android:process=":engine"` | `LlmEngineService`, `libfancy_llama.so`, `LiteRT` | Hosts native C++ LLM inference. If a large context triggers a native Linux SIGKILL or OOM, only `:engine` terminates; the UI process and open chats remain active. |
+| **Engine Process**  | `android:process=":engine"` | `LlmEngineService`, `libfancy_llama.so`, `LiteRT`        | Hosts native C++ LLM inference. If a large context triggers a native Linux SIGKILL or OOM, only `:engine` terminates; the UI process and open chats remain active. |
 | **Image Process**   | `android:process=":image"`  | `ImageService`, `libmnn_diffusion.so`, Qualcomm QNN      | Executes on-device Stable Diffusion runs and native on-device model graph conversions.                                                                             |
 | **Voice Process**   | `android:process=":voice"`  | `VoiceService`, Android STT & TTS                        | Handles speech-to-text recognition and text-to-speech audio streaming in isolated memory.                                                                          |
 | **Vision Process**  | `android:process=":vision"` | `VisionRuntime`, `com.google.ai.edge.litertlm`           | Runs on-device multimodal vision models for local image question-answering and OCR.                                                                                |
@@ -48,8 +48,8 @@ Navigation is controlled centrally by `HomeNavigationState` and `HomeDestination
 The home dashboard arranges mini-apps into 5 distinct categories:
 - **People (`HomeCategory.People`)**: Chat (`Chat`), Characters (`Characters`), Phone Calls (`Phone`), Multi-Character Rooms (`Groups`), Character Creator (`RootCreator`).
 - **Social (`HomeCategory.Social`)**: Binder Dating Simulator (`Binder`), Automatic Social Queue (`AutomaticPosts`), Y Microblogging (`Y`), Ustagram Photo Feed (`Ustagram`), Rebbit Community Forum (`Rebbit`).
-- **Tools (`HomeCategory.Tools`)**: Embedded Linux Terminal (`Terminal`), Aura Image Studio (`Aura`), Aura Converter (`AuraConverter`), Multimodal Vision (`Vision`), Image Gallery (`Gallery`), Root Music Producer (`RootProducer`).
-- **Play (`HomeCategory.Play`)**: Interactive Games & RPGs (`Games`).
+- **Entertainment (`HomeCategory.Entertainment`)**: Aura Image Studio (`Aura`), Video Generation (`VideoGeneration`), Face Swap (`AuraSwap`), Root Music Producer (`RootProducer`), Gallery (`Gallery`), Interactive Games & RPGs (`Games`).
+- **Tools (`HomeCategory.Tools`)**: Embedded Linux Terminal (`Terminal`), Agents (`Agents`), Aura Converter (`AuraConverter`), Multimodal Vision (`Vision`).
 - **System (`HomeCategory.System`)**: Storage Cleanup (`Cleanup`), File Manager (`FileManager`), llama.cpp Benchmark (`Benchmark`), Lorebook Manager (`Lorebook`), Memory Library (`MemoryLibrary`), Settings (`Settings`).
 
 ### Navigation Mechanics
@@ -249,7 +249,7 @@ In `LlmSettingsStore.kt`, FancyAI exposes 9 independent quantization types for t
    - Ustagram default prompt (`ustagram_default_prompt`)
    - Y default prompt (`y_default_prompt`)
    - Social comments prompt (`social_comments_default_prompt`)
-   - Groups prompt (`groups_default_prompt`)
+   - Groups: uses the shared chat instruction templates
    - Games prompts
 6. **Chat Messages & Inputs**: Evaluated dynamically by the LLM pipeline.
 

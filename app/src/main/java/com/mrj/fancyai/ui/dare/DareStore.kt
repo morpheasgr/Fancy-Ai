@@ -17,9 +17,10 @@ import com.mrj.fancyai.service.memory.CharacterMemory
 import com.mrj.fancyai.ui.aura.deleteAuraResult
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.kit.capitalizeFirstVisibleLetter
+import com.mrj.fancyai.ui.lorebook.lorebookContext
 import com.mrj.fancyai.ui.settings.LlmSettingsStore
-import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.appSettings
+import com.mrj.fancyai.ui.settings.runtime
 import com.mrj.fancyai.ui.settings.sessionConfig
 import com.mrj.fancyai.util.writeProperties
 import kotlinx.coroutines.Dispatchers
@@ -119,26 +120,28 @@ internal suspend fun generateDareDraft(
 ): DareDraft {
     val startup = withContext(Dispatchers.IO) {
         val settings = LlmSettingsStore.snapshot(app) ?: return@withContext null
-        val targetContext = "Dare Challenge: $dareTitle. Respond in-character performing this dare."
-        val profile = com.mrj.fancyai.ui.profile.userProfile(app)
-        val bus = MacroBus(app, author, profile)
-
+        // Pure data, no instruction sentences: the dare prompt says what to do with it.
+        val directive = "Dare: $dareTitle"
+        val bus = MacroBus(app, author)
+        val lore = lorebookContext(app, author, directive)
+        val memories = CharacterMemory(app, author.id).recall(directive, newConversation = false)
         val request = LlmRequest(
             config = settings.appSettings().sessionConfig(
-                systemInstruction = AssistantProtocol.systemInstruction(settings.runtime, bus, listOf(dareInstruction)),
+                systemInstruction = AssistantProtocol.systemInstruction(
+                    settings.runtime,
+                    bus,
+                    listOfNotNull(dareInstruction, lore, directive) + memories,
+                ),
             ),
-            input = LlmInput(
-                text = targetContext,
-                context = CharacterMemory(app, author.id).recall(targetContext, newConversation = true),
-            ),
+            input = LlmInput(),
             thinking = thinking,
         )
-        Pair(request, profile)
+        Pair(request, bus)
     }
     if (startup == null) throw MacroException(R.string.social_no_engine, "No engine selected")
-    val (request, profile) = startup
+    val (request, bus) = startup
     val response = active.generate(request).complete()
-    val (postText, scenePrompt) = ImagePrompt.split(MacroBus(app, author, profile).text(response.text))
+    val (postText, scenePrompt) = ImagePrompt.split(bus.text(response.text))
     val parsed = SocialPostJson.parse(postText)
     val extractedDare = SocialPostJson.field(postText, "dare", parsed)?.trim()
     val finalTitle = if (dareTitle != app.getString(R.string.dare_fallback_title)) {

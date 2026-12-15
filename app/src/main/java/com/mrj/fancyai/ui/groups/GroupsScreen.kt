@@ -38,12 +38,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
-import com.mrj.fancyai.ui.kit.PromptEditor
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import com.mrj.fancyai.R
 import com.mrj.fancyai.ui.characters.CharacterCard
+import com.mrj.fancyai.ui.chat.ChatInstructionsScreen
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.AppHeader
 import com.mrj.fancyai.ui.kit.Artwork
@@ -81,6 +81,7 @@ internal fun GroupsScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val controller = remember(app, scope, snackbar) { GroupController(app, scope, snackbar) }
+    var instructionsOpen by remember { mutableStateOf(false) }
     with(controller) {
         LaunchedEffect(app) {
             load()
@@ -105,8 +106,6 @@ internal fun GroupsScreen(onBack: () -> Unit) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             when (val current = screen) {
                 GroupScreen.List -> GroupListScreen(
-                    instruction = instruction,
-                    onInstructionChange = ::updateInstruction,
                     thinking = thinking,
                     onThinkingChange = ::updateThinking,
                     groups = groups,
@@ -116,6 +115,7 @@ internal fun GroupsScreen(onBack: () -> Unit) {
                     onBack = onBack,
                     onCreate = { screen = GroupScreen.Create },
                     onOpen = ::openRoom,
+                    onOpenInstructions = { instructionsOpen = true },
                 )
                 GroupScreen.Create -> GroupCreateScreen(
                     draft = createDraft,
@@ -148,8 +148,15 @@ internal fun GroupsScreen(onBack: () -> Unit) {
                     },
                     onSend = ::sendMessage,
                     onStop = ::stopGeneration,
+                    onMessageCopy = ::copyGroupMessage,
+                    onMessageEdit = ::openMessageEdit,
+                    onMessageRegenerate = ::regenerateGroupMessage,
+                    onMessageContinue = ::continueGroupStory,
+                    onMessageImage = ::generateGroupMessageImage,
+                    onMessageDelete = { deleteMessageRequested = it },
                 )
             }
+            if (instructionsOpen) ChatInstructionsScreen { instructionsOpen = false }
             SnackbarHost(
                 snackbar,
                 Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing),
@@ -171,14 +178,57 @@ internal fun GroupsScreen(onBack: () -> Unit) {
                 },
             )
         }
+
+        if (editingMessage != null) {
+            AppDialog(
+                onDismissRequest = { editingMessage = null },
+                title = { Text(stringResource(R.string.chat_user_message_edit_title)) },
+                text = {
+                    PostInput(
+                        value = editText,
+                        onValueChange = { editText = it },
+                        label = stringResource(R.string.chat_user_message),
+                        minLines = 2,
+                        maxLines = 8,
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = editText.isNotBlank() && !generating,
+                        onClick = ::saveMessageEdit,
+                    ) {
+                        Text(stringResource(R.string.action_save), style = MaterialTheme.typography.labelMedium)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingMessage = null }) {
+                        Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelMedium)
+                    }
+                },
+            )
+        }
+
+        deleteMessageRequested?.let { message ->
+            AppDialog(
+                onDismissRequest = { deleteMessageRequested = null },
+                title = { Text(stringResource(R.string.groups_message_delete_title)) },
+                text = { Text(stringResource(R.string.groups_message_delete_body), style = MaterialTheme.typography.bodySmall) },
+                confirmButton = {
+                    TextButton(onClick = { deleteGroupMessage(message) }) {
+                        Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteMessageRequested = null }) { Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelMedium) }
+                },
+            )
+        }
     }
 }
 
 
 @Composable
 internal fun GroupListScreen(
-    instruction: String,
-    onInstructionChange: (String) -> Unit,
     thinking: Boolean,
     onThinkingChange: (Boolean) -> Unit,
     groups: List<GroupInfo>,
@@ -188,28 +238,8 @@ internal fun GroupListScreen(
     onBack: () -> Unit,
     onCreate: () -> Unit,
     onOpen: (GroupInfo) -> Unit,
+    onOpenInstructions: () -> Unit,
 ) {
-    var editingInstructions by remember { mutableStateOf(value = false) }
-    val defaultInstruction = stringResource(R.string.groups_default_prompt)
-    if (editingInstructions) {
-        AppDialog(
-            onDismissRequest = { editingInstructions = false },
-            title = { Text(stringResource(R.string.action_instructions)) },
-            text = {
-                Column {
-                    PromptEditor(
-                        value = instruction,
-                        section = stringResource(R.string.home_app_groups),
-                        hint = stringResource(R.string.instructions_hint),
-                        onValueChange = onInstructionChange,
-                    ) { onInstructionChange(defaultInstruction) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { editingInstructions = false }) { Text(stringResource(R.string.action_done)) }
-            },
-        )
-    }
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(
             WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -226,7 +256,7 @@ internal fun GroupListScreen(
                 modifier = Modifier.weight(1f),
                 titleMaxLines = 1,
             )
-            TextButton(onClick = { editingInstructions = true }) {
+            TextButton(onClick = onOpenInstructions) {
                 Text(stringResource(R.string.action_instructions), style = MaterialTheme.typography.labelSmall)
             }
             Text(

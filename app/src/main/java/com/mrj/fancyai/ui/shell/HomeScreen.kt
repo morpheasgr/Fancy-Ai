@@ -29,9 +29,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
-import com.mrj.fancyai.service.InferenceForegroundService
 import androidx.navigation3.runtime.entryProvider
 import com.mrj.fancyai.R
+import com.mrj.fancyai.service.InferenceForegroundService
 import com.mrj.fancyai.ui.aura.AuraConverterScreen
 import com.mrj.fancyai.ui.aura.AuraScreen
 import com.mrj.fancyai.ui.benchmark.BenchmarkScreen
@@ -61,6 +61,7 @@ import com.mrj.fancyai.ui.terminal.TerminalScreen
 import com.mrj.fancyai.ui.theme.Accent
 import com.mrj.fancyai.ui.theme.Ink
 import com.mrj.fancyai.ui.ustagram.UstagramScreen
+import com.mrj.fancyai.ui.video.VideoGenerationScreen
 import com.mrj.fancyai.ui.vision.VisionScreen
 import com.mrj.fancyai.ui.y.YScreen
 import kotlinx.coroutines.Dispatchers
@@ -216,7 +217,9 @@ private fun HomeNavigationState.entries(context: Context, engineStatus: EngineSt
         }
         entry(HomeDestination.Vision) { VisionScreen(onBack) }
         entry(HomeDestination.AuraSwap) { FaceSwapScreen(onBack) }
+        entry(HomeDestination.VideoGeneration) { VideoGenerationScreen(onBack) }
         entry(HomeDestination.Terminal) { TerminalScreen(onBack) }
+        entry(HomeDestination.Agents) { com.mrj.fancyai.ui.agents.AgentsScreen(onBack) }
         entry(HomeDestination.Binder) { BinderScreen(onBack) }
         entry(HomeDestination.Chat) { ChatScreen(onBack = onBack) }
         entry(HomeDestination.RootChat) {

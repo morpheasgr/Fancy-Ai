@@ -6,12 +6,15 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include <random>
+#include <sched.h>
 #include <unistd.h>
 #include <stdexcept>
 #include <string>
@@ -46,10 +49,153 @@ jlong elapsed_nanoseconds(const MonotonicClock::time_point & start, const Monoto
     return static_cast<jlong>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
 }
 
-int resolve_threads(int configured) {
+bool read_sysfs_u64(const char * path, uint64_t & out) {
+    FILE * f = std::fopen(path, "re");
+    if (f == nullptr) return false;
+    char buf[64];
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+    std::fclose(f);
+    if (n == 0) return false;
+    buf[n] = '\0';
+    char * end = nullptr;
+    const unsigned long long val = std::strtoull(buf, &end, 10);
+    if (end == buf) return false;
+    out = static_cast<uint64_t>(val);
+    return true;
+}
+
+struct CpuTopology {
+    int online_count = 0;
+    int perf_count = 0;
+    bool has_little_cores = false;
+    std::vector<int> cpus_by_perf;
+};
+
+const CpuTopology & get_cpu_topology() {
+    static const CpuTopology topology = [] {
+        CpuTopology t;
+        cpu_set_t allowed;
+        CPU_ZERO(&allowed);
+        const bool has_affinity = sched_getaffinity(0, sizeof(allowed), &allowed) == 0;
+
+        long conf = sysconf(_SC_NPROCESSORS_CONF);
+        if (conf <= 0) conf = sysconf(_SC_NPROCESSORS_ONLN);
+        if (conf <= 0) conf = 4;
+        const int max_cpus = std::min<int>(GGML_MAX_N_THREADS, static_cast<int>(conf));
+
+        struct CoreInfo {
+            int cpu;
+            uint64_t cap;
+            uint64_t freq;
+        };
+        std::vector<CoreInfo> cores;
+        cores.reserve(static_cast<size_t>(max_cpus));
+        bool all_have_cap = true;
+        bool all_have_freq = true;
+        uint64_t max_cap = 0;
+        uint64_t max_freq = 0;
+
+        for (int cpu = 0; cpu < max_cpus; ++cpu) {
+            if (has_affinity && !CPU_ISSET(cpu, &allowed)) continue;
+
+            char path[128];
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d", cpu);
+            if (access(path, F_OK) != 0) continue;
+
+            uint64_t online = 1;
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/online", cpu);
+            if (read_sysfs_u64(path, online) && online == 0) continue;
+
+            uint64_t cap = 0;
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpu_capacity", cpu);
+            if (!read_sysfs_u64(path, cap) || cap == 0) {
+                all_have_cap = false;
+            } else {
+                max_cap = std::max(max_cap, cap);
+            }
+
+            uint64_t freq = 0;
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", cpu);
+            if (!read_sysfs_u64(path, freq) || freq == 0) {
+                std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", cpu);
+                if (!read_sysfs_u64(path, freq) || freq == 0) {
+                    all_have_freq = false;
+                }
+            }
+            if (freq > 0) max_freq = std::max(max_freq, freq);
+
+            cores.push_back({cpu, cap, freq});
+        }
+
+        if (cores.empty()) {
+            const long online = sysconf(_SC_NPROCESSORS_ONLN);
+            t.online_count = std::max(1, static_cast<int>(online > 0 ? online : 4));
+            t.perf_count = t.online_count;
+            return t;
+        }
+
+        t.online_count = static_cast<int>(cores.size());
+        const bool use_cap = all_have_cap && max_cap > 0;
+        const bool use_freq = !use_cap && all_have_freq && max_freq > 0;
+
+        if (!use_cap && !use_freq) {
+            t.perf_count = t.online_count;
+            return t;
+        }
+
+        const uint64_t max_score = use_cap ? max_cap : max_freq;
+        // cpu_capacity captures IPC + clock: LITTLE cores (A53/A55/A510/A520) sit ~18-38% vs prime,
+        // while big/mid cores (A710-A725, Dimensity A720, Oryon-M) sit >= 42%.
+        // Without cpu_capacity, frequency alone misses IPC, so only filter noticeably lower-clocked LITTLEs.
+        const uint64_t perf_pct = use_cap ? 42 : 68;
+        auto score_of = [use_cap](const CoreInfo & c) { return use_cap ? c.cap : c.freq; };
+
+        std::stable_sort(cores.begin(), cores.end(), [&](const CoreInfo & a, const CoreInfo & b) {
+            const uint64_t sa = score_of(a);
+            const uint64_t sb = score_of(b);
+            if (sa != sb) return sa > sb;
+            return a.cpu < b.cpu;
+        });
+
+        t.cpus_by_perf.reserve(cores.size());
+        for (const auto & c : cores) {
+            t.cpus_by_perf.push_back(c.cpu);
+            if (score_of(c) * 100 >= max_score * perf_pct) {
+                ++t.perf_count;
+            }
+        }
+        if (t.perf_count <= 0) t.perf_count = t.online_count;
+        t.has_little_cores = t.perf_count < t.online_count;
+        return t;
+    }();
+    return topology;
+}
+
+int resolve_threads(int configured, const CpuTopology & topology) {
     if (configured > 0) return configured;
-    const long online = sysconf(_SC_NPROCESSORS_ONLN);
-    return std::max(1, static_cast<int>(online > 0 ? online : 4) / 2);
+    const int half = std::max(1, topology.online_count / 2);
+    if (topology.has_little_cores && topology.perf_count > 0) {
+        return std::min(half, topology.perf_count);
+    }
+    return half;
+}
+
+void apply_topology_affinity(common_cpu_params & cpuparams, const CpuTopology & topology) {
+    if (cpuparams.mask_valid || !topology.has_little_cores || topology.cpus_by_perf.empty()) {
+        return;
+    }
+    const int target_cores = std::min<int>(
+        static_cast<int>(topology.cpus_by_perf.size()),
+        std::max(cpuparams.n_threads, topology.perf_count));
+    std::memset(cpuparams.cpumask, 0, sizeof(cpuparams.cpumask));
+    for (int i = 0; i < target_cores; ++i) {
+        const int cpu = topology.cpus_by_perf[static_cast<size_t>(i)];
+        if (cpu >= 0 && cpu < GGML_MAX_N_THREADS) {
+            cpuparams.cpumask[cpu] = true;
+        }
+    }
+    cpuparams.mask_valid = true;
+    cpuparams.strict_cpu = false;
 }
 
 jlongArray generation_result(
@@ -126,13 +272,50 @@ void clear_cache(Session & session) {
     session.cached_tokens.clear();
 }
 
+void preserve_cache_on_cancel(Session & session) {
+    auto * memory = llama_get_memory(session.context);
+    if (memory == nullptr) {
+        session.cached_tokens.clear();
+        return;
+    }
+    const llama_pos mem_pos_max = llama_memory_seq_pos_max(memory, 0);
+    if (mem_pos_max < 0) {
+        clear_cache(session);
+        return;
+    }
+    const size_t valid = std::min(session.cached_tokens.size(), static_cast<size_t>(mem_pos_max + 1));
+    if (valid == 0 || (mem_pos_max >= static_cast<llama_pos>(valid) &&
+            !llama_memory_seq_rm(memory, 0, static_cast<llama_pos>(valid), -1))) {
+        clear_cache(session);
+        return;
+    }
+    session.cached_tokens.resize(valid);
+}
+
 void prepare_prompt_cache(Session & session, const std::vector<llama_token> & tokens) {
     auto * memory = llama_get_memory(session.context);
     size_t common = 0;
     const size_t limit = std::min(session.cached_tokens.size(), tokens.size());
     while (common < limit && session.cached_tokens[common] == tokens[common]) ++common;
     if (common == tokens.size() && common > 0) --common;
-    llama_memory_seq_rm(memory, 0, static_cast<llama_pos>(common), -1);
+    if (memory != nullptr) {
+        if (common < session.cached_tokens.size() &&
+            !llama_memory_seq_rm(memory, 0, static_cast<llama_pos>(common), -1)) {
+            // Hybrid/recurrent models (e.g. Qwen3.5 Gated Delta Net) cannot partially erase
+            // recurrent state beyond their snapshot window; clear and re-prefill cleanly.
+            llama_memory_clear(memory, false);
+            common = 0;
+        } else {
+            const llama_pos mem_pos_max = llama_memory_seq_pos_max(memory, 0);
+            if (mem_pos_max >= static_cast<llama_pos>(common) ||
+                (common > 0 && mem_pos_max + 1 != static_cast<llama_pos>(common))) {
+                llama_memory_clear(memory, false);
+                common = 0;
+            }
+        }
+    } else {
+        common = 0;
+    }
     session.cached_tokens.resize(common);
     size_t batch_limit = session.batch_tokens;
     for (size_t offset = common; offset < tokens.size();) {
@@ -275,6 +458,9 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeOpen(
             const std::string kernel_cache = kernels_directory + "/llama-opencl";
             setenv("GGML_OPENCL_KERNEL_CACHE_DIR", kernel_cache.c_str(), 0);
             setenv("ADSP_LIBRARY_PATH", library_directory.c_str(), 0);
+            setenv("GGML_HEXAGON_MM_SELECT", "2", 0);
+            setenv("GGML_HEXAGON_FA_SELECT", "2", 0);
+            setenv("GGML_HEXAGON_OPLOWER", "0", 0);
             if (!power_mode.empty()) setenv("GGML_HEXAGON_POWER_MODE", power_mode.c_str(), 1);
             ggml_backend_load_all_from_path(library_directory.c_str());
             llama_backend_init();
@@ -306,14 +492,13 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeOpen(
         params.n_ctx = context_tokens;
         params.n_batch = batch_tokens;
         params.n_ubatch = micro_batch_tokens;
-        params.cpuparams.n_threads = resolve_threads(decode_threads);
-        params.cpuparams_batch.n_threads = resolve_threads(prompt_threads);
-        postprocess_cpu_params(params.cpuparams);
-        postprocess_cpu_params(params.cpuparams_batch, &params.cpuparams);
+        const CpuTopology & topology = get_cpu_topology();
+        params.cpuparams.n_threads = resolve_threads(decode_threads, topology);
+        params.cpuparams_batch.n_threads = resolve_threads(prompt_threads, topology);
         params.flash_attn_type = static_cast<llama_flash_attn_type>(flash_attention);
         const auto type_k = to_utf8(env, cache_type_k);
         const auto type_v = to_utf8(env, cache_type_v);
-        for (const auto type : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_Q8_0,
+        for (const auto type : {GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_F8_E4M3, GGML_TYPE_Q8_0,
                                 GGML_TYPE_Q4_0, GGML_TYPE_Q4_1, GGML_TYPE_IQ4_NL, GGML_TYPE_Q5_0, GGML_TYPE_Q5_1}) {
             if (type_k == ggml_type_name(type)) params.cache_type_k = type;
             if (type_v == ggml_type_name(type)) params.cache_type_v = type;
@@ -333,6 +518,14 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeOpen(
             if (!common_params_parse(static_cast<int>(argv.size()), argv.data(), params, LLAMA_EXAMPLE_COMMON)) {
                 throw std::runtime_error("Invalid additional arguments: " + extra_args);
             }
+        }
+        apply_topology_affinity(params.cpuparams, topology);
+        apply_topology_affinity(params.cpuparams_batch, topology);
+        postprocess_cpu_params(params.cpuparams);
+        postprocess_cpu_params(params.cpuparams_batch, &params.cpuparams);
+        const int total_threads = std::max(params.cpuparams.n_threads, params.cpuparams_batch.n_threads);
+        if (total_threads > 0) {
+            setenv("GGML_TOTAL_THREADS", std::to_string(total_threads).c_str(), 1);
         }
         session->runtime = common_init_from_params(params);
         session->model = session->runtime->model();
@@ -528,6 +721,16 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
 
         if (!session.templates) session.templates = common_chat_templates_init(session.model, "");
         const llama_vocab * vocab = llama_model_get_vocab(session.model);
+        const auto tokenize_rendered = [&](const std::string & rendered) {
+            std::vector<llama_token> tokens = common_tokenize(session.context, rendered, false, true);
+            if (llama_vocab_get_add_bos(vocab)) {
+                const llama_token bos = llama_vocab_bos(vocab);
+                if (bos != LLAMA_TOKEN_NULL && (tokens.empty() || tokens.front() != bos)) {
+                    tokens.insert(tokens.begin(), bos);
+                }
+            }
+            return tokens;
+        };
         common_chat_templates_inputs template_inputs;
         template_inputs.json_schema = to_utf8(env, response_schema);
         const auto tools_raw = to_utf8(env, tools_json);
@@ -543,7 +746,7 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
         const uint32_t context_size = llama_n_ctx(session.context);
         template_inputs.messages = session.messages;
         common_chat_session chat_session(session.templates.get(), vocab, template_inputs);
-        std::vector<llama_token> prompt_tokens = common_tokenize(session.context, chat_session.prompt().str(), true, true);
+        std::vector<llama_token> prompt_tokens = tokenize_rendered(chat_session.prompt().str());
 
         size_t pinned_messages = 0;
         if (!session.messages.empty() && session.messages.front().role == "system") {
@@ -553,7 +756,7 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
         while (!prompt_tokens.empty() && prompt_tokens.size() >= context_size) {
             if (session.cancelled.load(std::memory_order_relaxed)) {
                 session.messages = std::move(messages_before);
-                clear_cache(session);
+                preserve_cache_on_cancel(session);
                 return generation_result(env, RESULT_CANCELLED);
             }
             size_t drop = pinned_messages;
@@ -565,7 +768,7 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
             }
             template_inputs.messages = session.messages;
             chat_session = common_chat_session(session.templates.get(), vocab, template_inputs);
-            prompt_tokens = common_tokenize(session.context, chat_session.prompt().str(), true, true);
+            prompt_tokens = tokenize_rendered(chat_session.prompt().str());
         }
         if (prompt_tokens.empty() || prompt_tokens.size() >= context_size) {
             throw std::runtime_error("Context allocation cannot hold the prompt");
@@ -581,13 +784,13 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
                 prefix_inputs.add_generation_prompt = false;
                 prefix_text = common_chat_templates_apply(session.templates.get(), prefix_inputs).prompt.str();
             } catch (const std::exception &) { /* Strict templates reject user-less renders: keep raw text. */ }
-            pinned_prefix_tokens = static_cast<int>(common_tokenize(session.context, prefix_text, true, true).size());
+            pinned_prefix_tokens = static_cast<int>(tokenize_rendered(prefix_text).size());
         }
         llama_perf_context_reset(session.context);
         prepare_prompt_cache(session, prompt_tokens);
         if (session.cancelled.load(std::memory_order_relaxed)) {
             session.messages = std::move(messages_before);
-            clear_cache(session);
+            preserve_cache_on_cancel(session);
             return generation_result(env, RESULT_CANCELLED);
         }
         common_params_sampling params = session.sampling;
@@ -624,7 +827,7 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
         for (int step = 0; max_output_tokens < 0 || step < max_output_tokens; ++step) {
             if (session.cancelled.load(std::memory_order_relaxed)) {
                 session.messages = std::move(messages_before);
-                clear_cache(session);
+                preserve_cache_on_cancel(session);
                 return generation_result(env, RESULT_CANCELLED);
             }
             if (session.cached_tokens.size() + 1 >= context_size) {
@@ -705,7 +908,7 @@ Java_com_mrj_fancyai_engine_LlamaRuntime_nativeGenerate(
                 const int decoded = llama_process(session.context, LLAMA_PROCESS_TYPE_DECODE, session.batch->get_sub_batch(0, attempt));
                 if (session.cancelled.load(std::memory_order_relaxed)) {
                     session.messages = std::move(messages_before);
-                    clear_cache(session);
+                    preserve_cache_on_cancel(session);
                     return generation_result(env, RESULT_CANCELLED);
                 }
                 if (decoded == 0) break;

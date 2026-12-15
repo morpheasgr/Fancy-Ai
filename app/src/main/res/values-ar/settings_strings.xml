@@ -7,12 +7,7 @@
     <string name="diagnostics_summary">تحكّم في التسجيل واعرض التقارير أو احفظها أو شاركها أو احذفها.</string>
     <string name="diagnostics_app_log">سجل التطبيق</string>
     <string name="diagnostics_app_log_summary">شاركه بعد إعادة حدوث مشكلة في التحميل أو الإنشاء أو أي ميزة أخرى في التطبيق.</string>
-    <string name="diagnostics_last_crash">آخر عطل</string>
-    <string name="diagnostics_last_crash_summary">شاركه إذا أُغلق التطبيق أو أحد المحركات بشكل غير متوقع أو توقف عن الاستجابة.</string>
-    <string name="diagnostics_device">تشخيص الجهاز</string>
-    <string name="diagnostics_device_summary">شاركه عندما يحتاج الدعم إلى إصدار تطبيقك ومعلومات الجهاز والذاكرة وإعدادات المحرك.</string>
     <string name="diagnostics_no_logs">لم يُسجّل أي نشاط للتطبيق بعد.</string>
-    <string name="diagnostics_no_crash">لا يتوفر سجل أعطال.</string>
     <string name="diagnostics_saved">حُفظ التقرير.</string>
     <string name="settings_about">حول التطبيق والدعم</string>
     <string name="settings_about_summary">الدعم والروابط المفيدة وآخر المستجدات.</string>
@@ -80,13 +75,17 @@
     <string name="cloud_models_section">النماذج المتاحة</string>
     <string name="cloud_custom">نقطة نهاية مخصصة</string>
     <string name="cloud_deepinfra_summary">وصول مباشر إلى النماذج المفتوحة المستضافة لدى DeepInfra.</string>
+    <string name="cloud_nanogpt_summary">مفتاح واحد للدردشة غير المحجوبة والرؤية والكلام ونماذج الصور.</string>
     <string name="cloud_openrouter_summary">قائمة واحدة تجمع العديد من مزوّدي النماذج.</string>
     <string name="cloud_custom_summary">خادمك الخاص، على شبكتك أو في أي مكان.</string>
+    <string name="cloud_harness_summary">نماذج سحابية مجانية تدعم استدعاء الأدوات عبر Kilo Gateway و Pollinations. لا يلزم مفتاح API.</string>
     <string name="cloud_api_key">مفتاح API</string>
     <string name="cloud_api_key_optional">مفتاح API · اختياري</string>
     <string name="cloud_deepinfra_key_summary">يُخزّن بشكل خاص على هذا الجهاز ويُرسل إلى DeepInfra فقط.</string>
+    <string name="cloud_nanogpt_key_summary">يُخزَّن بشكل خاص على هذا الجهاز ويُرسل فقط إلى NanoGPT.</string>
     <string name="cloud_openrouter_key_summary">يُخزّن بشكل خاص على هذا الجهاز ويُرسل إلى OpenRouter فقط.</string>
     <string name="cloud_custom_key_summary">اتركه فارغًا إذا كانت نقطة الاتصال لا تتطلب مصادقة.</string>
+    <string name="cloud_harness_key_summary">فئة مجانية بدون مفتاح. لا يلزم وجود مفتاح API.</string>
     <string name="cloud_endpoint">عنوان الخادم</string>
     <string name="cloud_endpoint_summary" formatted="false">أدخل عنوان HTTPS، أو عنوان HTTP ضمن شبكة خاصة، ينتهي بمسار الخادم الأساسي أو /v1 أو /chat/completions.</string>
     <string name="cloud_model_id">معرّف النموذج</string>

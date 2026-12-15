@@ -3,14 +3,19 @@
 #include <cmath>
 #include <algorithm>
 #include <cctype>
+#include <sys/stat.h>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "fancyqnn", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "fancyqnn", __VA_ARGS__)
 
 namespace aura {
 
-static constexpr int EMB = 77 * 768;
 static constexpr float VAE_SCALE = 0.18215f;
+
+static long fileSize(const std::string& p) {
+    struct stat st{};
+    return (stat(p.c_str(), &st) == 0) ? static_cast<long>(st.st_size) : -1L;
+}
 
 static std::string lower(std::string s) {
     for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
@@ -118,13 +123,34 @@ bool SdModel::ensureVaeEncoder() {
     return true;
 }
 
-std::vector<float> SdModel::encodeText(const std::string& text) {
+size_t SdModel::textChunkCount(const std::string& text) const {
+    return tok_.chunkCount(text);
+}
+
+size_t SdModel::supportedChunkCount() const {
+    return fileSize(dir_ + "/qnn_context.txt") > 0 ? MAX_CHUNKS : 1u;
+}
+
+std::vector<float> SdModel::encodeText(const std::string& text, size_t chunks) {
     if (!ensureClip()) return {};
-    return clip_.encode(tok_.encode(text));
+    chunks = std::max<size_t>(1, std::min(chunks, supportedChunkCount()));
+    auto ids = tok_.encodeChunks(text, chunks);
+    ids.resize(chunks);
+    std::vector<float> out;
+    out.reserve(chunks * static_cast<size_t>(EMB));
+    for (size_t i = 0; i < chunks; ++i) {
+        const auto part = clip_.encode(ids[i]);
+        if (part.size() != static_cast<size_t>(EMB)) {
+            LOGE("SdModel: CLIP output size mismatch for chunk %zu", i + 1);
+            return {};
+        }
+        out.insert(out.end(), part.begin(), part.end());
+    }
+    return out;
 }
 
 std::vector<float> SdModel::unet(const std::vector<float>& latent, int timestep,
-                                 const std::vector<float>& textEmb) {
+                                 const std::vector<float>& textEmb, size_t activeChunks) {
     if (!ensureUnet()) return {};
 
     auto descs = unet_.inputs();
@@ -137,7 +163,15 @@ std::vector<float> SdModel::unet(const std::vector<float>& latent, int timestep,
                                      name.find("timestep") != std::string::npos;
         if (name.find("lora_alpha") != std::string::npos) {
             in[k] = std::vector<float>(std::max<size_t>(n, 1), 1.0f);
-        } else if (!isTimestepInput && n == static_cast<size_t>(EMB)) {
+        } else if (name.find("encoder_attention_mask") != std::string::npos) {
+            in[k].resize(n, 0.0f);
+            std::fill_n(in[k].begin(), std::min(n, activeChunks * static_cast<size_t>(TOKENS)), 1.0f);
+        } else if (name.find("encoder_hidden_states") != std::string::npos ||
+                   (!isTimestepInput && n == textEmb.size())) {
+            if (textEmb.size() != n) {
+                LOGE("SdModel: UNet context size mismatch got=%zu expected=%zu", textEmb.size(), n);
+                return {};
+            }
             in[k] = textEmb;
         } else if (!isTimestepInput && n == static_cast<size_t>(latElems_)) {
             in[k] = isNhwc(descs[k], 4, height_ / 8, width_ / 8) ? latentNhwc : latent;
@@ -156,11 +190,15 @@ std::vector<float> SdModel::unet(const std::vector<float>& latent, int timestep,
 
 std::vector<float> SdModel::vaeDecode(const std::vector<float>& latent) {
     if (!ensureVaeDecoder()) return {};
+    const int latW = (width_ > 512 || height_ > 512) ? 64 : width_ / 8;
+    const int latH = (width_ > 512 || height_ > 512) ? 64 : height_ / 8;
+    const int imgW = latW * 8;
+    const int imgH = latH * 8;
     std::vector<float> scaled(latent.size());
     for (size_t i = 0; i < latent.size(); ++i) scaled[i] = latent[i] / VAE_SCALE;
     auto inDescs = vae_.inputs();
-    std::vector<float> vaeInput = (!inDescs.empty() && isNhwc(inDescs[0], 4, height_ / 8, width_ / 8))
-        ? nchwToNhwc(scaled, 4, height_ / 8, width_ / 8)
+    std::vector<float> vaeInput = (!inDescs.empty() && isNhwc(inDescs[0], 4, latH, latW))
+        ? nchwToNhwc(scaled, 4, latH, latW)
         : scaled;
     std::vector<std::vector<float>> out;
     if (!vae_.execute({vaeInput}, out) || out.empty()) {
@@ -168,8 +206,8 @@ std::vector<float> SdModel::vaeDecode(const std::vector<float>& latent) {
     }
 
     auto outDescs = vae_.outputs();
-    std::vector<float> px = (!outDescs.empty() && isNhwc(outDescs[0], 3, height_, width_))
-        ? nhwcToNchw(out[0], 3, height_, width_)
+    std::vector<float> px = (!outDescs.empty() && isNhwc(outDescs[0], 3, imgH, imgW))
+        ? nhwcToNchw(out[0], 3, imgH, imgW)
         : out[0];
     for (auto& v : px) v = (v * 0.5f + 0.5f) * 255.0f;
     return px;
@@ -178,10 +216,14 @@ std::vector<float> SdModel::vaeDecode(const std::vector<float>& latent) {
 std::vector<float> SdModel::vaeEncode(const std::vector<float>& imageNorm) {
     if (!ensureVaeEncoder()) return {};
 
+    const int imgW = (width_ > 512 || height_ > 512) ? 512 : width_;
+    const int imgH = (width_ > 512 || height_ > 512) ? 512 : height_;
+    const int latW = imgW / 8;
+    const int latH = imgH / 8;
     std::vector<std::vector<float>> out;
     auto inDescs = vaeEnc_.inputs();
-    std::vector<float> imageInput = (!inDescs.empty() && isNhwc(inDescs[0], 3, height_, width_))
-        ? nchwToNhwc(imageNorm, 3, height_, width_)
+    std::vector<float> imageInput = (!inDescs.empty() && isNhwc(inDescs[0], 3, imgH, imgW))
+        ? nchwToNhwc(imageNorm, 3, imgH, imgW)
         : imageNorm;
     if (!vaeEnc_.execute({imageInput}, out) || out.size() < 2) {
         LOGE("vaeEncode: execute failed"); return {};
@@ -193,11 +235,11 @@ std::vector<float> SdModel::vaeEncode(const std::vector<float>& imageNorm) {
         if (descs[k].name.find("mean") != std::string::npos) meanIdx = static_cast<int>(k);
         else if (descs[k].name.find("std") != std::string::npos) stdIdx = static_cast<int>(k);
     }
-    if (meanIdx < static_cast<int>(descs.size()) && isNhwc(descs[meanIdx], 4, height_ / 8, width_ / 8)) {
-        out[meanIdx] = nhwcToNchw(out[meanIdx], 4, height_ / 8, width_ / 8);
+    if (meanIdx < static_cast<int>(descs.size()) && isNhwc(descs[meanIdx], 4, latH, latW)) {
+        out[meanIdx] = nhwcToNchw(out[meanIdx], 4, latH, latW);
     }
-    if (stdIdx < static_cast<int>(descs.size()) && isNhwc(descs[stdIdx], 4, height_ / 8, width_ / 8)) {
-        out[stdIdx] = nhwcToNchw(out[stdIdx], 4, height_ / 8, width_ / 8);
+    if (stdIdx < static_cast<int>(descs.size()) && isNhwc(descs[stdIdx], 4, latH, latW)) {
+        out[stdIdx] = nhwcToNchw(out[stdIdx], 4, latH, latW);
     }
     std::vector<float> res;
     res.reserve(out[meanIdx].size() + out[stdIdx].size());

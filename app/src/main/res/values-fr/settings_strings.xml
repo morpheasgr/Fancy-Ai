@@ -7,12 +7,7 @@
     <string name="diagnostics_summary">Contrôlez la journalisation et consultez, enregistrez, partagez ou supprimez les rapports.</string>
     <string name="diagnostics_app_log">Journal de l’application</string>
     <string name="diagnostics_app_log_summary">Partagez ceci après avoir reproduit un problème de chargement, de génération ou d’une autre fonction de l’application.</string>
-    <string name="diagnostics_last_crash">Dernier plantage</string>
-    <string name="diagnostics_last_crash_summary">Partagez ceci si l’application ou un moteur s’est fermé de façon inattendue ou a cessé de répondre.</string>
-    <string name="diagnostics_device">Diagnostic de l’appareil</string>
-    <string name="diagnostics_device_summary">Partagez ceci lorsque l’assistance a besoin de la version de l’application, de votre appareil, de sa mémoire et de la configuration du moteur.</string>
     <string name="diagnostics_no_logs">Aucun journal d’application enregistré pour le moment.</string>
-    <string name="diagnostics_no_crash">Aucun rapport de plantage disponible.</string>
     <string name="diagnostics_saved">Rapport enregistré.</string>
     <string name="settings_about">À propos et assistance</string>
     <string name="settings_about_summary">Assistance, liens utiles et nouveautés.</string>
@@ -80,13 +75,17 @@
     <string name="cloud_models_section">MODÈLES DISPONIBLES</string>
     <string name="cloud_custom">Point de terminaison personnalisé</string>
     <string name="cloud_deepinfra_summary">Accès direct aux modèles ouverts hébergés par DeepInfra.</string>
+    <string name="cloud_nanogpt_summary">Une seule clé pour le chat sans censure, la vision, la voix et les modèles d’image.</string>
     <string name="cloud_openrouter_summary">Un catalogue réunissant de nombreux fournisseurs de modèles.</string>
     <string name="cloud_custom_summary">Votre propre serveur, sur votre réseau ou ailleurs.</string>
+    <string name="cloud_harness_summary">Modèles cloud gratuits avec appel d’outils via Kilo Gateway et Pollinations. Aucune clé API requise.</string>
     <string name="cloud_api_key">Clé API</string>
     <string name="cloud_api_key_optional">Clé API · facultative</string>
     <string name="cloud_deepinfra_key_summary">Stockée de manière privée sur cet appareil et envoyée uniquement à DeepInfra.</string>
+    <string name="cloud_nanogpt_key_summary">Stockée en privé sur cet appareil et envoyée uniquement à NanoGPT.</string>
     <string name="cloud_openrouter_key_summary">Stockée de manière privée sur cet appareil et envoyée uniquement à OpenRouter.</string>
     <string name="cloud_custom_key_summary">Laissez vide si votre point de terminaison ne nécessite pas d’authentification.</string>
+    <string name="cloud_harness_key_summary">Niveau gratuit sans clé. Aucune clé API requise.</string>
     <string name="cloud_endpoint">Adresse du serveur</string>
     <string name="cloud_endpoint_summary" formatted="false">Saisissez une adresse HTTPS, ou HTTP sur réseau privé, à la racine du serveur, /v1 ou /chat/completions.</string>
     <string name="cloud_model_id">ID du modèle</string>

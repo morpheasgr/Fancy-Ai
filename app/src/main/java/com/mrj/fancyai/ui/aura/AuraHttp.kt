@@ -12,9 +12,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Credentials
-import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -96,8 +94,7 @@ internal class AuraHttp(private val connection: AuraRemoteConnection) {
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
-        private val client = OkHttpClient.Builder()
-            .dns { hostname -> PrivateHttp.decodeLocalRoute(hostname)?.let(::listOf) ?: Dns.SYSTEM.lookup(hostname) }
+        private val client = PrivateHttp.apiClient.newBuilder()
             .connectTimeout(0, TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(0, TimeUnit.MILLISECONDS)

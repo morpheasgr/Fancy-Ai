@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, v4.82]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -59,6 +59,9 @@ jobs:
             "https://github.com/snapdragon-toolchain/hexagon-sdk/releases/download/v${HEXAGON_SDK_VERSION}/hexagon-sdk-v${HEXAGON_SDK_VERSION}-amd64-lnx.tar.xz" \
             | sudo tar -xJ -C /opt/hexagon
           echo "HEXAGON_SDK_ROOT=/opt/hexagon/${HEXAGON_SDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Fetch LLM engine source
+        run: ./engine/fetch-source.sh
 
       - name: Fetch DiT engine source
         run: ./tools/dit_engine/fetch-source.sh
