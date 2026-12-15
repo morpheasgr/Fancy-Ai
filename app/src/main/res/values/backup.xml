@@ -12,6 +12,17 @@
     <string name="backup_never">No automatic backup completed yet.</string>
     <string name="backup_last">Last automatic backup: %1$s</string>
     <string name="backup_working">Working… Keep FancyAI open until this finishes.</string>
+    <string name="mirror_section">MODELS AND LORAS</string>
+    <string name="mirror_summary">Copies downloaded image and chat models, LoRAs, model components and gallery media to a folder you choose, such as one on an SD card, inside a %1$s folder. These are too large for the zip backup. Files already copied with the same size are skipped.</string>
+    <string name="mirror_choose_folder">Choose folder</string>
+    <string name="mirror_backup">COPY MODELS TO FOLDER</string>
+    <string name="mirror_restore">RESTORE MODELS FROM FOLDER</string>
+    <string name="mirror_restore_confirm">Copy models, LoRAs and media from the folder into the app? Files that differ from the folder copy are replaced.</string>
+    <string name="mirror_progress">%1$d files copied…</string>
+    <string name="mirror_saved">Copied %1$d files to the folder (%2$d already up to date).</string>
+    <string name="mirror_restored">Restored %1$d files (%2$d already up to date).</string>
+    <string name="mirror_none_found">No %1$s folder was found there.</string>
+    <string name="mirror_failed">Copy failed: %1$s</string>
     <string name="backup_saved">Backup saved.</string>
     <string name="backup_restored">Your backup was restored.</string>
     <string name="backup_no_content">Nothing was restored. This file contains no content supported by this version of FancyAI.</string>

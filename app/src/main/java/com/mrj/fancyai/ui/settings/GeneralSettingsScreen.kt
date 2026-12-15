@@ -79,6 +79,7 @@ import androidx.core.net.toUri
 import com.mrj.fancyai.R
 import com.mrj.fancyai.backup.BackupSchedule
 import com.mrj.fancyai.backup.ContentBackup
+import com.mrj.fancyai.backup.FolderMirror
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.AppHeader
 import com.mrj.fancyai.ui.kit.CompactSwitch
@@ -295,6 +296,48 @@ internal fun BackupScreen(onBack: () -> Unit) {
         }
     }
 
+    // Models, LoRAs and media copied to a chosen folder (for example an SD card).
+    val mirrorFolder = remember(revision) { prefs.getString("mirror_folder", null) }
+    var mirrorStatus by remember { mutableStateOf("") }
+    var confirmMirrorRestore by remember { mutableStateOf(false) }
+    val chooseMirrorFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            prefs.edit { putString("mirror_folder", uri.toString()) }
+            mirrorStatus = ""
+        }
+    }
+    fun runMirror(restoring: Boolean) {
+        val tree = mirrorFolder?.toUri() ?: return
+        scope.launch {
+            busy = true
+            message = 0
+            mirrorStatus = ""
+            try {
+                val progress: (Int) -> Unit = { count ->
+                    scope.launch { mirrorStatus = app.getString(R.string.mirror_progress, count) }
+                }
+                val result = if (restoring) FolderMirror.restore(app, tree, progress) else FolderMirror.backup(app, tree, progress)
+                mirrorStatus = if (result == null) {
+                    app.getString(R.string.mirror_none_found, FolderMirror.BACKUP_FOLDER)
+                } else if (restoring) {
+                    app.getString(R.string.mirror_restored, result.copied, result.skipped)
+                } else {
+                    app.getString(R.string.mirror_saved, result.copied, result.skipped)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                com.mrj.fancyai.util.AppLog.write(android.util.Log.ERROR, "FolderMirror", "Folder copy failed", failure)
+                mirrorStatus = app.getString(R.string.mirror_failed, failure.message.orEmpty())
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     val leave = { if (!busy) onBack() }
     BackHandler(onBack = leave)
     val lastLabel = if (last == 0L) "" else DateFormat.getMediumDateFormat(context).format(Date(last)) + " " + DateFormat.getTimeFormat(context).format(Date(last))
@@ -329,12 +372,34 @@ internal fun BackupScreen(onBack: () -> Unit) {
             TextButton(enabled = !busy, onClick = { chooseFolder.launch(folder?.let(Uri::parse)) }) { Text(stringResource(R.string.backup_folder)) }
             folder?.let { Uri.decode(it.toUri().lastPathSegment.orEmpty()) }.orEmpty().takeIf(String::isNotEmpty)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             Text(if (lastLabel.isEmpty()) stringResource(R.string.backup_never) else stringResource(R.string.backup_last, lastLabel), style = MaterialTheme.typography.bodySmall, color = AccentSoft)
+            Spacer(Modifier.height(16.dp))
+            Text(stringResource(R.string.mirror_section), style = MaterialTheme.typography.labelSmall, color = AccentSoft)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Text(stringResource(R.string.mirror_summary, FolderMirror.BACKUP_FOLDER), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(enabled = !busy, onClick = { chooseMirrorFolder.launch(mirrorFolder?.toUri()) }) { Text(stringResource(R.string.mirror_choose_folder)) }
+            mirrorFolder?.let { Uri.decode(it.toUri().lastPathSegment.orEmpty()) }.orEmpty().takeIf(String::isNotEmpty)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            OutlinedButton(onClick = { runMirror(restoring = false) }, enabled = !busy && mirrorFolder != null, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.mirror_backup)) }
+            OutlinedButton(onClick = { confirmMirrorRestore = true }, enabled = !busy && mirrorFolder != null, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.mirror_restore)) }
+            if (mirrorStatus.isNotEmpty()) Text(mirrorStatus, style = MaterialTheme.typography.bodySmall, color = AccentSoft)
             if (busy) {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
                 Text(stringResource(R.string.backup_working), style = MaterialTheme.typography.bodySmall)
             }
             if (messageLabel.isNotEmpty()) Text(messageLabel, style = MaterialTheme.typography.bodySmall, color = AccentSoft)
         }
+    }
+    if (confirmMirrorRestore) {
+        AppDialog(
+            onDismissRequest = { confirmMirrorRestore = false },
+            title = { Text(stringResource(R.string.mirror_restore)) },
+            text = { Text(stringResource(R.string.mirror_restore_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { confirmMirrorRestore = false; runMirror(restoring = true) }) { Text(stringResource(R.string.mirror_restore)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmMirrorRestore = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
     BackupRestoreDialog(restoreUri, busy, onRestore = { uri ->
         restoreUri = null

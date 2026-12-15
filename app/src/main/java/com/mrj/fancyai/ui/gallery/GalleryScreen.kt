@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -64,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import com.mrj.fancyai.R
 import com.mrj.fancyai.ui.characters.CharacterCard
 import com.mrj.fancyai.ui.chat.clearGalleryReferencesFromChats
+import com.mrj.fancyai.ui.chat.relinkGalleryReferencesInChats
+import com.mrj.fancyai.ui.characters.availableCharacters
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.ImageLightbox
 import com.mrj.fancyai.ui.kit.VideoLightbox
@@ -187,6 +191,7 @@ private fun GalleryViewer(
                     }
                 },
                 onExport = { onExport(file) },
+                onMove = { moving = listOf(file) },
             ) {
                 viewing = null
                 deleting = listOf(file)
@@ -252,6 +257,7 @@ private fun GallerySurface(
                     else -> onBack
                 },
                 onSelectAll = { selected = contents.images.mapTo(mutableSetOf(), File::getAbsolutePath) },
+                onMove = { moving = contents.images.filter { it.absolutePath in selected } },
             ) {
                 deleting = contents.images.filter { it.absolutePath in selected }
             }
@@ -317,6 +323,26 @@ private fun GalleryDialogs(
             onDismiss = { editing = null },
         )
     }
+    if (moving.isNotEmpty()) {
+        GalleryMoveDialog(
+            images = moving,
+            onDismiss = { moving = emptyList() },
+        ) { album ->
+            val candidates = moving.also { moving = emptyList() }
+            scope.launch {
+                try {
+                    val moved = withContext(Dispatchers.IO) {
+                        moveGalleryImages(candidates, album.directory).also { relinkGalleryReferencesInChats(context, it) }
+                    }
+                    selected = emptySet()
+                    if (viewing != null && moved.keys.any { it.absolutePath == viewing?.absolutePath }) viewing = null
+                    notice = context.resources.getQuantityString(R.plurals.gallery_moved, moved.size, moved.size, album.title)
+                } finally {
+                    revision++
+                }
+            }
+        }
+    }
     if (deleting.isNotEmpty()) {
         val count = deleting.size
         val deleted = pluralStringResource(R.plurals.gallery_deleted, count, count)
@@ -361,9 +387,11 @@ private fun GalleryHeader(
     canSelectAll: Boolean,
     onBack: () -> Unit,
     onSelectAll: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val deleteLabel = stringResource(R.string.action_delete)
+    val moveLabel = stringResource(R.string.gallery_move_to)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -401,6 +429,13 @@ private fun GalleryHeader(
                 Text(stringResource(R.string.gallery_select_all), color = AccentSoft)
             }
             Box(
+                Modifier.size(48.dp).semantics { contentDescription = moveLabel }
+                    .clickable(role = Role.Button, onClick = onMove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painter = painterResource(R.drawable.ic_folder), contentDescription = null, tint = Accent, modifier = Modifier.size(22.dp))
+            }
+            Box(
                 Modifier.size(48.dp).semantics { contentDescription = deleteLabel }
                     .clickable(role = Role.Button, onClick = onDelete),
                 contentAlignment = Alignment.CenterEnd,
@@ -424,6 +459,7 @@ internal fun BoxScope.ViewerChrome(
     onUseInAura: () -> Unit,
     onDetails: () -> Unit,
     onExport: () -> Unit,
+    onMove: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(value = false) }
@@ -515,6 +551,13 @@ internal fun BoxScope.ViewerChrome(
                 onClick = {
                     menuOpen = false
                     onExport()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.gallery_move_to), style = MaterialTheme.typography.labelMedium) },
+                onClick = {
+                    menuOpen = false
+                    onMove()
                 },
             )
             DropdownMenuItem(
@@ -637,6 +680,50 @@ internal fun EditImageDialog(
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.files_close))
             }
+        },
+    )
+}
+
+/** Lets the user pick an album to move [images] into; albums already holding all of them are left out. */
+@Composable
+private fun GalleryMoveDialog(images: List<File>, onDismiss: () -> Unit, onMove: (GalleryAlbum) -> Unit) {
+    val context = LocalContext.current
+    val generatedTitle = stringResource(R.string.gallery_generated)
+    val importedTitle = stringResource(R.string.gallery_imported)
+    var targets by remember(images) { mutableStateOf<List<GalleryAlbum>?>(null) }
+    LaunchedEffect(images, generatedTitle, importedTitle) {
+        targets = withContext(Dispatchers.IO) {
+            val sources = images.mapNotNull { it.parentFile?.canonicalFile }.toSet()
+            galleryAlbums(File(context.filesDir, MEDIA_DIRECTORY), availableCharacters(context), generatedTitle, importedTitle)
+                .filterNot { album -> sources.size == 1 && album.directory.canonicalFile in sources }
+        }
+    }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(pluralStringResource(R.plurals.gallery_move_title, images.size, images.size)) },
+        text = {
+            val albums = targets
+            if (albums == null) {
+                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+            } else {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    albums.forEach { album ->
+                        TextButton(onClick = { onMove(album) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                album.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelMedium) }
         },
     )
 }

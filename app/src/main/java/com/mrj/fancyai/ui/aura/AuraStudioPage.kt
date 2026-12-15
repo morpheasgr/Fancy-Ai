@@ -1,6 +1,9 @@
 package com.mrj.fancyai.ui.aura
 
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +77,7 @@ internal fun AuraController.StudioPage(
         StudioModelSection()
         StudioPromptSection()
         StudioSourceSection(onChooseSource)
+        StudioReferenceSection()
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -403,17 +408,42 @@ private fun AuraController.StudioPromptSection() {
 private fun AuraController.StudioSourceSection(onChooseSource: () -> Unit) {
     if (state.engine == AuraEngine.LAN) return
     AuraSection(stringResource(R.string.aura_source_image)) {
+        var editingMask by remember { mutableStateOf(false) }
         state.sourcePreview?.let { source ->
-            Image(
-                bitmap = source.asImageBitmap(),
-                contentDescription = stringResource(R.string.aura_source_image),
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
+            Box(
+                Modifier
                     .fillMaxWidth()
                     .aspectRatio(source.width.toFloat() / source.height)
                     .clip(MaterialTheme.shapes.medium)
                     .background(Color.Black),
-            )
+            ) {
+                Image(
+                    bitmap = source.asImageBitmap(),
+                    contentDescription = stringResource(R.string.aura_source_image),
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                state.maskOverlay?.takeUnless(android.graphics.Bitmap::isRecycled)?.let { overlay ->
+                    Image(
+                        bitmap = overlay.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        alpha = 0.55f,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            if (editingMask) {
+                AuraMaskEditor(
+                    source = source,
+                    initialOverlay = state.maskOverlay,
+                    onDismiss = { editingMask = false },
+                    onSave = { overlay ->
+                        editingMask = false
+                        saveMask(overlay)
+                    },
+                )
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
@@ -428,6 +458,26 @@ private fun AuraController.StudioSourceSection(onChooseSource: () -> Unit) {
                     Text(stringResource(R.string.aura_remove_source), color = Danger)
                 }
             }
+        }
+        if (state.sourcePath != null && state.engine == AuraEngine.LOCAL) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { editingMask = true }, modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(if (state.maskPath == null) R.string.aura_mask_paint else R.string.aura_mask_edit),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                if (state.maskPath != null) {
+                    TextButton(onClick = ::clearMask, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.aura_mask_remove), color = Danger)
+                    }
+                }
+            }
+            Text(
+                stringResource(if (state.isDit) R.string.aura_mask_note else R.string.aura_mask_dit_only),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.isDit) MaterialTheme.colorScheme.onSurfaceVariant else Danger,
+            )
         }
         if (state.sourcePath != null) {
             ValueSlider(
@@ -452,5 +502,55 @@ private fun AuraController.StudioSourceSection(onChooseSource: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun AuraController.StudioReferenceSection() {
+    if (state.engine != AuraEngine.LOCAL || !state.isDit) return
+    val pickReference = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        addReference(uri)
+    }
+    AuraSection(stringResource(R.string.aura_reference_images)) {
+        if (state.referencePreviews.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                state.referencePreviews.forEachIndexed { index, preview ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!preview.isRecycled) {
+                            Image(
+                                bitmap = preview.asImageBitmap(),
+                                contentDescription = stringResource(R.string.aura_reference_image, index + 1),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(MaterialTheme.shapes.small)
+                                    .background(Color.Black),
+                            )
+                        }
+                        TextButton(onClick = { removeReference(index) }) {
+                            Text(stringResource(R.string.action_remove), color = Danger, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = { pickReference.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            enabled = state.referencePaths.size < MAX_REFERENCE_IMAGES,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                stringResource(R.string.aura_reference_add, state.referencePaths.size, MAX_REFERENCE_IMAGES),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+        Text(
+            stringResource(R.string.aura_reference_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

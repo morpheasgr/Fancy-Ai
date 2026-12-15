@@ -162,6 +162,10 @@ internal fun deleteAuraResult(image: File): Boolean {
 
 internal const val IMAGE_CACHE_DIRECTORY = "image_service"
 internal const val SOURCE_FILE = "aura-source.jpg"
+internal const val MASK_FILE = "aura-mask.png"
+internal const val REFERENCE_FILE_PREFIX = "aura-ref-"
+internal const val MAX_REFERENCE_IMAGES = 4
+internal const val REFERENCE_MAX_EDGE = 1024
 private const val AURA_TAG = "Aura"
 
 internal enum class AuraImageFailure { SERVICE_UNAVAILABLE, SAVE }

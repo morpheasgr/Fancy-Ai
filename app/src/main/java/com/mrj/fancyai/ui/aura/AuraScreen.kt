@@ -182,6 +182,8 @@ private fun AuraController.AuraStopAndRecycleEffect() {
             state.livePreview?.recycle()
             state.result?.recycle()
             state.sourcePreview?.recycle()
+            state.maskOverlay?.recycle()
+            state.referencePreviews.forEach { it.recycle() }
         }
     }
 }

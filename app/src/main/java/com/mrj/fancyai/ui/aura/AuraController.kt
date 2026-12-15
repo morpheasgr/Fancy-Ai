@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.DeadObjectException
 import android.util.Log
@@ -31,6 +32,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
 internal enum class AuraImportFamily {
@@ -457,7 +460,15 @@ internal class AuraController(
             state = state.copy(error = error)
             return
         }
-        val config = auraGenerationConfig(app, state.prompt, rollSeed = true)
+        val config = auraGenerationConfig(app, state.prompt, rollSeed = true).let { base ->
+            if (base is AuraLocalGenerationConfig) {
+                base.copy(
+                    // A mask only means something alongside a source image (inpainting).
+                    maskPath = state.maskPath?.takeIf { state.sourcePath != null }.orEmpty(),
+                    referenceImagePaths = state.referencePaths,
+                )
+            } else base
+        }
         if (state.engine != AuraEngine.LOCAL && state.engine != AuraEngine.NANOGPT) reloadRemoteSettings()
         val source = (if (state.engine == AuraEngine.LAN) null else state.sourcePath)?.let(::File)
         val denoising = if (source != null) state.denoising else 0f
@@ -706,6 +717,87 @@ internal class AuraController(
         outputFile(SOURCE_FILE).delete()
         state.sourcePreview?.recycle()
         state = state.copy(sourcePath = null, sourcePreview = null)
+        clearMask()
+    }
+
+    /** Stores painted strokes as the inpainting mask: white (repaint) on black (keep). */
+    fun saveMask(overlay: Bitmap) {
+        scope.launch {
+            val saved = try {
+                withContext(Dispatchers.IO) {
+                    val file = outputFile(MASK_FILE)
+                    val mask = maskFromOverlay(overlay)
+                    try {
+                        check(FileOutputStream(file).use { mask.compress(Bitmap.CompressFormat.PNG, 100, it) })
+                    } finally {
+                        mask.recycle()
+                    }
+                    file
+                }
+            } catch (cancelled: CancellationException) {
+                overlay.recycle()
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, AURA_TAG, "Mask save failed", failure)
+                null
+            }
+            if (saved == null) {
+                overlay.recycle()
+                state = state.copy(error = app.getString(R.string.aura_mask_failed))
+            } else {
+                state.maskOverlay?.takeIf { it !== overlay }?.recycle()
+                state = state.copy(maskPath = saved.path, maskOverlay = overlay, error = null)
+            }
+        }
+    }
+
+    fun clearMask() {
+        outputFile(MASK_FILE).delete()
+        state.maskOverlay?.recycle()
+        state = state.copy(maskPath = null, maskOverlay = null)
+    }
+
+    fun addReference(uri: Uri?) {
+        uri ?: return
+        if (state.referencePaths.size >= MAX_REFERENCE_IMAGES) return
+        scope.launch {
+            val prepared = try {
+                withContext(Dispatchers.IO) {
+                    val bitmap = decodeImage(app, uri, REFERENCE_MAX_EDGE)
+                    val file = outputFile("$REFERENCE_FILE_PREFIX${UUID.randomUUID()}.jpg")
+                    check(FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) })
+                    file to bitmap
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, AURA_TAG, "Reference image preparation failed", failure)
+                null
+            }
+            state = if (prepared == null) {
+                state.copy(error = app.getString(R.string.aura_source_failed))
+            } else if (state.referencePaths.size >= MAX_REFERENCE_IMAGES) {
+                prepared.first.delete()
+                prepared.second.recycle()
+                state
+            } else {
+                state.copy(
+                    referencePaths = state.referencePaths + prepared.first.path,
+                    referencePreviews = state.referencePreviews + prepared.second,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    fun removeReference(index: Int) {
+        val path = state.referencePaths.getOrNull(index) ?: return
+        File(path).delete()
+        state.referencePreviews.getOrNull(index)?.recycle()
+        state = state.copy(
+            referencePaths = state.referencePaths.filterIndexed { i, _ -> i != index },
+            referencePreviews = state.referencePreviews.filterIndexed { i, _ -> i != index },
+        )
     }
 
     fun chooseSource(uri: Uri?) {
@@ -731,9 +823,14 @@ internal class AuraController(
                 state.copy(error = app.getString(R.string.aura_source_failed))
             } else {
                 state.sourcePreview?.recycle()
+                // A mask painted for the previous source no longer lines up.
+                outputFile(MASK_FILE).delete()
+                state.maskOverlay?.recycle()
                 state.copy(
                     sourcePath = prepared.first.path,
                     sourcePreview = prepared.second,
+                    maskPath = null,
+                    maskOverlay = null,
                     error = null,
                 )
             }

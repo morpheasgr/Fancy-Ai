@@ -315,6 +315,51 @@ internal suspend fun clearGalleryReferencesFromChats(context: Context, deleted: 
     }
 }
 
+/** Points chat messages at gallery images that were moved, keeping relative paths relative. */
+internal suspend fun relinkGalleryReferencesInChats(context: Context, moved: Map<File, File>) {
+    if (moved.isEmpty()) return
+    val files = context.filesDir.canonicalFile
+    val targets = moved.entries.mapNotNull { (from, to) ->
+        runCatching { from.canonicalFile.path to to.canonicalFile }.getOrNull()
+    }.toMap()
+    if (targets.isEmpty()) return
+    fun relink(reference: String?): String? {
+        reference ?: return null
+        val absolute = File(reference).isAbsolute
+        val file = if (absolute) File(reference) else File(files, reference)
+        val target = runCatching { file.canonicalFile.path }.getOrNull()?.let(targets::get) ?: return reference
+        return if (absolute) target.path else target.relativeTo(files).path
+    }
+    chatPersistenceLock.withLock {
+        File(files, CHAT_DIRECTORY).listFiles { file -> file.isDirectory }.orEmpty().forEach { character ->
+            character.listFiles { file -> file.isFile && file.extension == CHAT_FILE_EXTENSION }.orEmpty()
+                .forEach { file ->
+                    val conversation = readConversation(file) ?: return@forEach
+                    var changed = false
+                    val turns = conversation.turns.map { turn ->
+                        val image = relink(turn.imagePath)
+                        val user = relink(turn.userImagePath)
+                        val model = relink(turn.modelInput?.imagePath)
+                        if (image == turn.imagePath && user == turn.userImagePath && model == turn.modelInput?.imagePath) {
+                            return@map turn
+                        }
+                        changed = true
+                        turn.copy(
+                            imagePath = image,
+                            userImagePath = user,
+                            modelInput = turn.modelInput?.copy(imagePath = model),
+                        )
+                    }
+                    if (changed) {
+                        val bytes = conversationJson.encodeToString(conversation.copy(turns = turns))
+                            .toByteArray(Charsets.UTF_8)
+                        writeAtomicFile(file, bytes)
+                    }
+                }
+        }
+    }
+}
+
 private fun isDeletedReference(files: File, reference: String, removed: Set<String>): Boolean {
     val file = if (File(reference).isAbsolute) File(reference) else File(files, reference)
     return runCatching { file.canonicalFile.path }.getOrNull() in removed

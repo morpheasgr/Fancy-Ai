@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main, v4.82]
+    branches: [main, v4.82, in-app-tools]
   pull_request:
     branches: [main]
   workflow_dispatch:

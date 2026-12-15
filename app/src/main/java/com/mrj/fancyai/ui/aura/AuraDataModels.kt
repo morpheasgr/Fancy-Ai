@@ -591,6 +591,12 @@ internal data class AuraState(
     val denoising: Float = 0.75f,
     val sourcePath: String? = null,
     val sourcePreview: Bitmap? = null,
+    // Inpainting: maskPath is the white-on-black mask the engine reads; maskOverlay is the
+    // painted strokes (transparent elsewhere) kept for preview and further editing.
+    val maskPath: String? = null,
+    val maskOverlay: Bitmap? = null,
+    val referencePaths: List<String> = emptyList(),
+    val referencePreviews: List<Bitmap> = emptyList(),
     val tokenCount: Int? = null,
     val operation: String? = null,
     val operationProgress: Float? = null,

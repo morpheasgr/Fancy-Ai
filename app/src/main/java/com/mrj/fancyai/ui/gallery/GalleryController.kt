@@ -73,6 +73,7 @@ internal class GalleryController(
     var details by mutableStateOf<GalleryDetails?>(null)
     var editing by mutableStateOf<File?>(null)
     var deleting by mutableStateOf<List<File>>(emptyList())
+    var moving by mutableStateOf<List<File>>(emptyList())
     var exporting by mutableStateOf<File?>(null)
     var notice by mutableStateOf<String?>(null)
     var upscaleProgress by mutableStateOf<Float?>(null)
@@ -252,6 +253,37 @@ private fun galleryImages(directory: File): List<File> =
     .filter(File::isFile).filterNot { it.name.startsWith('.') }
     .filter(::isGalleryMedia)
     .sortedWith(IMAGE_ORDER).toList()
+
+/**
+ * Moves [images] and their `.json` sidecars into [target], renaming on name clashes.
+ * Returns the old and new location of every image that moved.
+ */
+internal fun moveGalleryImages(images: List<File>, target: File): Map<File, File> {
+    target.mkdirs()
+    val canonicalTarget = target.canonicalFile
+    val moved = LinkedHashMap<File, File>()
+    for (image in images) {
+        if (!image.isFile || image.parentFile?.canonicalFile == canonicalTarget) continue
+        val suffix = image.extension.takeIf(String::isNotEmpty)?.let { ".$it" }.orEmpty()
+        var destination = File(target, image.name)
+        var attempt = 1
+        while (destination.exists() || File(target, "${destination.nameWithoutExtension}.json").exists()) {
+            destination = File(target, "${image.nameWithoutExtension}-${attempt++}$suffix")
+        }
+        if (!moveFile(image, destination)) continue
+        val sidecar = File(image.parentFile, "${image.nameWithoutExtension}.json")
+        if (sidecar.isFile) moveFile(sidecar, File(target, "${destination.nameWithoutExtension}.json"))
+        moved[image] = destination
+    }
+    return moved
+}
+
+private fun moveFile(from: File, to: File): Boolean =
+    from.renameTo(to) || runCatching {
+        from.copyTo(to, overwrite = false)
+        check(from.delete())
+        true
+    }.getOrDefault(false)
 
 internal fun deleteGalleryImages(images: List<File>) {
     images.forEach { image ->

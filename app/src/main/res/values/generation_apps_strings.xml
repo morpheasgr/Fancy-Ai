@@ -95,6 +95,23 @@
     <string name="aura_denoising">Denoising strength</string>
     <string name="aura_denoising_note">Lower values preserve more of the source image. Higher values redraw more of it.</string>
     <string name="aura_source_note">Add a source image to use image-to-image generation. It is resized locally for the selected model.</string>
+    <string name="aura_mask_paint">PAINT MASK</string>
+    <string name="aura_mask_edit">EDIT MASK</string>
+    <string name="aura_mask_remove">REMOVE MASK</string>
+    <string name="aura_mask_note">Inpainting: only the painted area is regenerated. Raise denoising to change it more.</string>
+    <string name="aura_mask_dit_only">Masks only work with DiT models (FLUX.2, Z-Image, Qwen Image, Klein). Other models ignore the mask.</string>
+    <string name="aura_mask_editor_hint">Paint over the area to regenerate.</string>
+    <string name="aura_mask_brush_size">Brush size</string>
+    <string name="aura_mask_painting">PAINT</string>
+    <string name="aura_mask_erasing">ERASE</string>
+    <string name="aura_mask_undo">UNDO</string>
+    <string name="aura_mask_clear">CLEAR</string>
+    <string name="aura_mask_done">USE MASK</string>
+    <string name="aura_mask_failed">The mask could not be saved.</string>
+    <string name="aura_reference_images">Reference images</string>
+    <string name="aura_reference_image">Reference image %1$d</string>
+    <string name="aura_reference_add">ADD REFERENCE (%1$d/%2$d)</string>
+    <string name="aura_reference_note">The model uses these images as visual references, for example to keep a face or outfit consistent.</string>
     <string name="aura_download_starter">DOWNLOAD %1$s · %2$s</string>
     <string name="aura_starter_model_name" translatable="false">CyberRealistic LCM</string>
     <string name="aura_starter_note">Install the ready-to-use SD 1.5 LCM starter package from FancyAI.</string>

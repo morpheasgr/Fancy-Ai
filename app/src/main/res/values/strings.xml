@@ -96,6 +96,15 @@
         <item quantity="one">This permanently removes the image and its generation details from the private archive.</item>
         <item quantity="other">This permanently removes %1$d images and their generation details from the private archive.</item>
     </plurals>
+    <string name="gallery_move_to">Move to…</string>
+    <plurals name="gallery_move_title">
+        <item quantity="one">Move image to</item>
+        <item quantity="other">Move %1$d images to</item>
+    </plurals>
+    <plurals name="gallery_moved">
+        <item quantity="one">%1$d image moved to %2$s</item>
+        <item quantity="other">%1$d images moved to %2$s</item>
+    </plurals>
     <plurals name="gallery_deleted">
         <item quantity="one">Image deleted</item>
         <item quantity="other">%1$d images deleted</item>
