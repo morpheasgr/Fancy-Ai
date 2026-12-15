@@ -282,6 +282,24 @@ private fun AuraController.ImportModelsSection(
         ) {
             Text(stringResource(R.string.aura_browse_files))
         }
+        if (importFamily != AuraImportFamily.UPSCALER) OutlinedButton(
+            onClick = { showFolderPicker = true },
+            enabled = (state.operation == null) && !state.generating,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.aura_link_folder))
+        }
+        if (showFolderPicker) {
+            ExternalModelPicker(
+                onDismiss = { showFolderPicker = false },
+                onSelect = {},
+                extensions = setOf("gguf", "safetensors"),
+                onSelectFolder = { path ->
+                    showFolderPicker = false
+                    linkExternalFolder(path)
+                },
+            )
+        }
         if (showFilePicker) {
             ExternalModelPicker(
                 onDismiss = { showFilePicker = false },

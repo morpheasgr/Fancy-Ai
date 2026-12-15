@@ -55,6 +55,23 @@ float distilledGuidanceForKind(int kind) {
     }
 }
 
+std::string readPathFile(const std::string& path) {
+    std::string value;
+    struct stat pathStat{};
+    if (stat(path.c_str(), &pathStat) != 0 || !S_ISREG(pathStat.st_mode)) return value;
+    if (FILE* f = fopen(path.c_str(), "r")) {
+        char buffer[4096];
+        if (fgets(buffer, sizeof(buffer), f)) {
+            value = buffer;
+            while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ')) {
+                value.pop_back();
+            }
+        }
+        fclose(f);
+    }
+    return value;
+}
+
 bool hasMarker(const std::string& modelDir, const char* marker) {
     if (modelDir.empty() || !marker) return false;
     std::string path(modelDir);
@@ -625,6 +642,31 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
 
     const auto modelKind = static_cast<dit_model_kind>(kindInt);
 
+    // A model linked as a whole folder (e.g. another app's model folder) brings its own
+    // text encoder, VAE, tokenizer and vision projector; they win over the shared copies.
+    std::string linkDir;
+    if (!modelDir.empty()) {
+        linkDir = readPathFile(modelDir + "/.linkdir");
+        struct stat linkDirStat{};
+        if (!linkDir.empty() && (stat(linkDir.c_str(), &linkDirStat) != 0 || !S_ISDIR(linkDirStat.st_mode))) {
+            LOGE("Linked model folder is not readable: %s", linkDir.c_str());
+            linkDir.clear();
+        }
+    }
+    auto inLinkDir = [&linkDir](const char* name) -> std::string {
+        return linkDir.empty() ? std::string() : linkDir + "/" + name;
+    };
+    std::string linkEncoder;
+    if (!linkDir.empty()) {
+        linkEncoder = inLinkDir("llm.gguf");
+        if (access(linkEncoder.c_str(), F_OK) != 0) {
+            linkEncoder = findModelEncoder(linkDir);
+            if (!linkEncoder.empty() && isVisionWeight(linkEncoder.substr(linkEncoder.find_last_of('/') + 1))) {
+                linkEncoder.clear();
+            }
+        }
+    }
+
     std::string qwenDir;
     if (!sharedDir.empty()) {
         size_t lastSlash = sharedDir.find_last_of('/');
@@ -672,9 +714,12 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             findModelEncoder(modelDir),
             mossDir + "/Qwen3.5-9B-Q4_0.gguf",
         };
+        const std::string linkTokenizer = inLinkDir("tokenizer.json");
         const std::string ownTokenizer = modelDir + "/tokenizer.json";
         const std::string sharedTokenizer = mossDir + "/tokenizer.json";
-        if (access(ownTokenizer.c_str(), F_OK) == 0) {
+        if (!linkTokenizer.empty() && access(linkTokenizer.c_str(), F_OK) == 0) {
+            setenv("SD_QWEN35_TOKENIZER", linkTokenizer.c_str(), 1);
+        } else if (access(ownTokenizer.c_str(), F_OK) == 0) {
             setenv("SD_QWEN35_TOKENIZER", ownTokenizer.c_str(), 1);
         } else if (access(sharedTokenizer.c_str(), F_OK) == 0) {
             setenv("SD_QWEN35_TOKENIZER", sharedTokenizer.c_str(), 1);
@@ -714,6 +759,9 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             sharedDir + "/llm.gguf",
         };
     }
+    if (!linkEncoder.empty() && !llmCandidates.empty()) {
+        llmCandidates.insert(llmCandidates.begin(), linkEncoder);
+    }
     for (const auto& candidate : llmCandidates) {
         if (!candidate.empty() && access(candidate.c_str(), F_OK) == 0) {
             llmPath = candidate;
@@ -725,6 +773,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     std::string clipPath;
     if (modelKind == DIT_MODEL_FLUX1) {
         const std::vector<std::string> t5Candidates = {
+            linkEncoder.empty() || linkEncoder.find("clip") != std::string::npos ? std::string() : linkEncoder,
             findModelEncoder(modelDir),
             modelDir + "/t5-v1_1-xxl-encoder-Q4_0.gguf",
             chromaDir + "/t5-v1_1-xxl-encoder-Q4_0.gguf",
@@ -736,6 +785,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             }
         }
         const std::vector<std::string> clipCandidates = {
+            inLinkDir("clip_l.safetensors"),
             modelDir + "/clip_l.safetensors",
             chromaDir + "/clip_l.safetensors",
         };
@@ -797,6 +847,9 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             sharedDir + "/" + secondaryVae,
         };
     }
+    if (!linkDir.empty()) {
+        vaeCandidates.insert(vaeCandidates.begin(), {inLinkDir(primaryVae), inLinkDir(secondaryVae)});
+    }
     for (const auto& candidate : vaeCandidates) {
         if (!candidate.empty() && access(candidate.c_str(), F_OK) == 0) {
             vaePath = candidate;
@@ -837,6 +890,8 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     std::string visionPath;
     if (!isMonolithic) {
         const std::vector<std::string> visionCandidates = {
+            inLinkDir("llm_vision.gguf"),
+            findVisionModel(linkDir),
             findVisionModel(modelDir),
             modelDir + "/mmproj-Qwen_Qwen3-VL-8B-Instruct-f16.gguf",
             qwenDir + "/mmproj-Qwen_Qwen3-VL-8B-Instruct-f16.gguf",

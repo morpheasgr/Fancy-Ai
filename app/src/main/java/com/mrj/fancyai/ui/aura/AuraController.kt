@@ -114,6 +114,7 @@ internal class AuraController(
     var importFamily by mutableStateOf(AuraImportFamily.KLEIN_4B)
     var importLoraFamily by mutableStateOf(AuraLoraFamily.SDXL)
     var showFilePicker by mutableStateOf(false)
+    var showFolderPicker by mutableStateOf(false)
     var page by mutableStateOf(AuraPage.STUDIO)
     var state by mutableStateOf(
         AuraState(
@@ -418,9 +419,13 @@ internal class AuraController(
 
     private fun validationError(): String? {
         if (state.engine == AuraEngine.LOCAL && state.selectedModel?.type == SdModelType.DIT) {
-            val isQwen = state.selectedModel?.file?.name?.contains("qwen", ignoreCase = true) == true
-            val isKrea = state.selectedModel?.file?.name?.contains("krea", ignoreCase = true) == true
             val modelDir = state.selectedModel?.file
+            // A linked folder that carries its own encoder and VAE needs no shared components.
+            if (modelDir != null && linkedFolderHasComponents(modelDir)) return null
+            val isQwen = (modelDir?.name?.contains("qwen", ignoreCase = true) == true) ||
+                (modelDir?.let { File(it, "QWEN").exists() } == true)
+            val isKrea = (modelDir?.name?.contains("krea", ignoreCase = true) == true) ||
+                (modelDir?.let { File(it, "KREA2").exists() } == true)
             val isFlux1 = (modelDir?.name?.contains("flux1", ignoreCase = true) == true) ||
                 (modelDir?.let { File(it, "FLUX1").exists() } == true)
             val isMoss = (modelDir?.name?.contains("moss", ignoreCase = true) == true) ||
@@ -690,6 +695,46 @@ internal class AuraController(
                 state = state.copy(error = app.getString(R.string.aura_import_failed))
                 return@launch
             }
+            refresh(stub.path)
+        }
+    }
+
+    /**
+     * Links a whole model folder (for example one of Nightmare's `models/<name>` folders) in
+     * place: its diffusion weights, text encoder, VAE and tokenizer are read where they are,
+     * and the model is listed under the folder's own name.
+     */
+    fun linkExternalFolder(path: String) {
+        val folder = File(path)
+        if (!folder.isDirectory || state.operation != null || state.generating) return
+        scope.launch {
+            val stub = try {
+                withContext(Dispatchers.IO) {
+                    val weights = linkedFolderDiffusionFile(folder)
+                        ?: error("No diffusion model file in ${folder.path}")
+                    val family = linkedFolderFamily(folder) ?: importFamily
+                    val root = File(app.filesDir, "sd_models").apply { mkdirs() }
+                    val base = linkedFolderName(folder)
+                    var dir = File(root, base)
+                    var n = 2
+                    while (dir.exists() && File(dir, ".linkdir").takeIf { it.isFile }?.readText()?.trim() != folder.path) {
+                        dir = File(root, "$base ($n)")
+                        n++
+                    }
+                    dir.mkdirs()
+                    // Re-linking the same folder starts clean, so a new family choice wins.
+                    dir.listFiles()?.forEach { it.delete() }
+                    File(dir, ".link").writeText(weights.path)
+                    File(dir, ".linkdir").writeText(folder.path)
+                    family.marker?.let { File(dir, it).createNewFile() }
+                    dir
+                }
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, AURA_TAG, "Model folder link failed path=${folder.path}", failure)
+                state = state.copy(error = app.getString(R.string.aura_link_folder_failed))
+                return@launch
+            }
+            unloadModel()
             refresh(stub.path)
         }
     }

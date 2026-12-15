@@ -541,7 +541,7 @@
     <string name="aura_import_family_sdxl_qnn" translatable="false">SDXL (QNN)</string>
     <string name="aura_import_family_sd15_qnn" translatable="false">SD 1.5 (QNN)</string>
     <string name="aura_import_model">IMPORT MODEL (.ZIP / .SAFETENSORS)</string>
-    <string name="aura_import_model_note">Import an Aura model package (.zip) or DiT model (.safetensors, .gguf).
+    <string name="aura_import_model_note">Import an Aura model package (.zip) or DiT model (.safetensors, .gguf). Link model folder uses a folder from another app (such as Nightmare) where it is, with its own encoder and VAE, under the folder’s name.
 DiT models need Snapdragon 8 Gen 3 or newer.
 Use the Euler or ER SDE sampler.</string>
     <string name="aura_dimensions_section">DIMENSIONS</string>
@@ -602,4 +602,7 @@ Use the Euler or ER SDE sampler.</string>
     <string name="aura_upscale_model">Upscale model</string>
     <string name="gallery_upscale_no_model">Import an upscale model in Aura first.</string>
     <string name="gallery_upscaled">Upscaled copy saved.</string>
+    <string name="aura_link_folder">Link model folder</string>
+    <string name="aura_link_this_folder">USE FOLDER “%1$s”</string>
+    <string name="aura_link_folder_failed">This folder could not be linked. It needs a diffusion model file (for example dit.gguf).</string>
 </resources>

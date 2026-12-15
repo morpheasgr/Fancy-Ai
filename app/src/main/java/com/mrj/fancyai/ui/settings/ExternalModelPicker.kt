@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,8 +39,13 @@ import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.theme.Accent
 import java.io.File
 
-private fun externalStartDir(): File {
+private fun externalStartDir(pickFolder: Boolean = false): File {
     val download = File(Environment.getExternalStorageDirectory(), "Download")
+    if (pickFolder) {
+        // Nightmare keeps shared models in Download/Nightmare/models/<model>.
+        val nightmare = File(download, "Nightmare/models")
+        if (nightmare.isDirectory && nightmare.canRead()) return nightmare
+    }
     return if (download.isDirectory && download.canRead()) download else Environment.getExternalStorageDirectory()
 }
 
@@ -48,13 +54,16 @@ internal fun ExternalModelPicker(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
     extensions: Set<String> = setOf("gguf", "litertlm"),
+    /** When set, the picker chooses a folder instead of a file: files are shown but not selectable. */
+    onSelectFolder: ((String) -> Unit)? = null,
 ) {
+    val pickFolder = onSelectFolder != null
     val context = LocalContext.current
     var hasAccess by remember { mutableStateOf(Environment.isExternalStorageManager()) }
     val accessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         hasAccess = Environment.isExternalStorageManager()
     }
-    var currentDir by rememberSaveable { mutableStateOf(externalStartDir().absolutePath) }
+    var currentDir by rememberSaveable { mutableStateOf(externalStartDir(pickFolder).absolutePath) }
     val root = remember { Environment.getExternalStorageDirectory().absolutePath }
     if (currentDir.startsWith(root).not()) currentDir = root
     val dir = remember(currentDir, hasAccess) { File(currentDir) }
@@ -66,7 +75,7 @@ internal fun ExternalModelPicker(
     }
     AppDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.engines_link_model)) },
+        title = { Text(stringResource(if (pickFolder) R.string.aura_link_folder else R.string.engines_link_model)) },
         dismissButton = null,
         confirmButton = {
             TextButton(onClick = onDismiss) {
@@ -91,6 +100,18 @@ internal fun ExternalModelPicker(
                         Text(stringResource(R.string.engines_grant_access), style = MaterialTheme.typography.labelMedium, color = Accent)
                     }
                 } else {
+                    if (onSelectFolder != null && dir.absolutePath != root) {
+                        Button(
+                            onClick = { onSelectFolder(dir.absolutePath) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(R.string.aura_link_this_folder, dir.name),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     if (dir.absolutePath != root) {
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -105,7 +126,7 @@ internal fun ExternalModelPicker(
                         items(entries, key = { it.absolutePath }) { entry ->
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                    .clickable(role = Role.Button) {
+                                    .clickable(role = Role.Button, enabled = entry.isDirectory || !pickFolder) {
                                         if (entry.isDirectory) currentDir = entry.absolutePath else onSelect(entry.absolutePath)
                                     }
                                     .padding(vertical = 6.dp),
@@ -129,7 +150,7 @@ internal fun ExternalModelPicker(
                             }
                         }
                     }
-                    if (entries.isEmpty()) {
+                    if (entries.isEmpty() && !pickFolder) {
                         Text(
                             stringResource(R.string.engines_no_models_summary),
                             style = MaterialTheme.typography.bodySmall,
