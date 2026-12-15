@@ -35,8 +35,10 @@ extensions.configure<ApplicationExtension> {
         applicationId = "com.mrj.fancyai.github"
         minSdk = 33
         targetSdk = 37
-        versionCode = 102
-        versionName = "4.82"
+        versionCode = 103
+        // 4.83 source with the fork's additions; CI builds append their run number
+        // so each installed build can be told apart in Settings > About.
+        versionName = "4.83-fork" + (System.getenv("GITHUB_RUN_NUMBER")?.let { ".$it" } ?: "")
         ndk {
             abiFilters.add("arm64-v8a")
         }
