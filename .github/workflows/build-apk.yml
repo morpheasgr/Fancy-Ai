@@ -101,7 +101,18 @@ jobs:
           } > keystore.properties
 
       - name: Build release APK
-        run: ./gradlew --no-daemon --stacktrace :app:assembleRelease
+        shell: bash -o pipefail {0}
+        run: |
+          # Maven Central sometimes answers 429 (rate limit); retry such download failures.
+          for attempt in 1 2 3 4; do
+            if ./gradlew --no-daemon --stacktrace :app:assembleRelease 2>&1 | tee build.log; then
+              exit 0
+            fi
+            grep -qE "status code (429|5[0-9][0-9])|Could not (GET|resolve)" build.log || exit 1
+            echo "::warning::Dependency download failed (attempt $attempt), retrying"
+            sleep $((attempt * 60))
+          done
+          exit 1
 
       - name: Check APK is signed and not debuggable
         run: |
