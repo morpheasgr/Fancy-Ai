@@ -85,6 +85,9 @@ class SdEngine(private val runtimeFor: (String) -> SdRuntime) {
 
     fun cancel() = runtime?.cancel()
 
+    /** The loaded DiT runtime when it can generate video, for [DitRuntime.generateVideo]. */
+    fun videoRuntime(): DitRuntime = runtime as? DitRuntime ?: error("No video model is loaded.")
+
     fun generate(
         prompt: String,
         negative: String,

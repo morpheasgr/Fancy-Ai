@@ -919,8 +919,26 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
                                     findByKeyword("umt5"), videoDir + "/t5.gguf"});
         } else {
             t5Path.clear();
-            llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder});
+            // H3 reads a small Qwen3-VL through a ClipProj adapter; the 4B is Krea 2's encoder,
+            // so an installed Krea 2 can lend it when the folder has none.
+            llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder,
+                                     kreaDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf"});
             audioVaePath = firstExisting({videoDir + "/audio_vae.safetensors", videoDir + "/audio_vae.gguf"});
+            const std::string adapter = firstExisting({videoDir + "/clipproj.safetensors", findByKeyword("clipproj")});
+            if (adapter.empty()) {
+                unsetenv("FANCY_H3_TEXT_ADAPTER");
+            } else {
+                setenv("FANCY_H3_TEXT_ADAPTER", adapter.c_str(), 1);
+            }
+            if (llmPath.empty()) {
+                gLastError = "MiniMax H3 text encoder not found in " + videoDir + " (expected llm.gguf)";
+                LOGE("%s", gLastError.c_str());
+                unloadEngineLocked();
+                return JNI_FALSE;
+            }
+            if (adapter.empty()) {
+                LOGI("No clipproj.safetensors beside H3; the text encoder must be H3's own 32B");
+            }
         }
         clipPath.clear();
         // A full VAE decodes when present; the tiny autoencoder then only drives previews.
@@ -969,11 +987,8 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     }
 
     std::string visionPath;
-    if (modelKind == DIT_MODEL_MINIMAX_H3) {
-        const std::string videoDir = linkDir.empty() ? modelDir : linkDir;
-        const std::string ownVision = videoDir + "/llm_vision.gguf";
-        if (access(ownVision.c_str(), F_OK) == 0) visionPath = ownVision;
-    } else if (!isMonolithic && !isVideo) {
+    // Video models generate from text (and a start frame for Wan); the vision tower stays unloaded.
+    if (!isMonolithic && !isVideo) {
         const std::vector<std::string> visionCandidates = {
             inLinkDir("llm_vision.gguf"),
             findVisionModel(linkDir),

@@ -80,6 +80,7 @@ import com.mrj.fancyai.ui.faceswap.FaceSwapChooserDialog
 import com.mrj.fancyai.ui.faceswap.FaceSwapGalleryPicker
 import com.mrj.fancyai.ui.gallery.GalleryScreen
 import com.mrj.fancyai.ui.kit.AppDialog
+import com.mrj.fancyai.ui.settings.ExternalModelPicker
 import com.mrj.fancyai.ui.kit.AppHeader
 import com.mrj.fancyai.ui.kit.CompactSwitchRow
 import com.mrj.fancyai.ui.kit.PostInput
@@ -363,6 +364,18 @@ private fun VideoStudioPage(
                     controller.copyResultDetails()
                     onCopiedDetails()
                 },
+            )
+        }
+
+        state.localPreview?.takeIf { state.generating }?.let { preview ->
+            Image(
+                bitmap = preview.asImageBitmap(),
+                contentDescription = stringResource(R.string.video_local_preview),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .clip(MaterialTheme.shapes.medium),
             )
         }
 
@@ -773,6 +786,10 @@ private fun VideoParametersSection(
             )
         }
 
+        if (model.provider == VideoProvider.ON_DEVICE) {
+            LocalVideoParameters(controller)
+        }
+
         if (model.supportsSeed) {
             PostInput(
                 value = state.seed,
@@ -832,7 +849,7 @@ private fun VideoModelsPage(
         item {
             VideoSection(stringResource(R.string.video_provider_section)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     VideoProvider.entries.forEach { provider ->
@@ -841,9 +858,12 @@ private fun VideoModelsPage(
                             onClick = { controller.selectProvider(provider) },
                             enabled = !state.generating,
                             label = { Text(stringResource(provider.label)) },
-                            modifier = Modifier.weight(1f),
                         )
                     }
+                }
+                if (state.provider == VideoProvider.ON_DEVICE) {
+                    LocalVideoModelsSection(controller)
+                    return@VideoSection
                 }
                 PostInput(
                     value = state.apiKey,
@@ -1143,21 +1163,35 @@ private fun VideoDock(controller: VideoController) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (state.generating) {
-            val stageRes = when (state.statusStage) {
-                VideoStatusStage.SUBMITTING, null -> R.string.video_submitting
-                VideoStatusStage.POLLING -> R.string.video_polling
-                VideoStatusStage.DOWNLOADING -> R.string.video_downloading
+            if (state.statusStage == VideoStatusStage.LOCAL) {
+                Text(
+                    text = stringResource(R.string.video_local_generating, state.localProgress),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentSoft,
+                )
+                LinearProgressIndicator(
+                    progress = { state.localProgress / 100f },
+                    color = Accent,
+                    trackColor = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                )
+            } else {
+                val stageRes = when (state.statusStage) {
+                    VideoStatusStage.SUBMITTING, VideoStatusStage.LOCAL, null -> R.string.video_submitting
+                    VideoStatusStage.POLLING -> R.string.video_polling
+                    VideoStatusStage.DOWNLOADING -> R.string.video_downloading
+                }
+                Text(
+                    text = stringResource(stageRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentSoft,
+                )
+                LinearProgressIndicator(
+                    color = Accent,
+                    trackColor = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                )
             }
-            Text(
-                text = stringResource(stageRes),
-                style = MaterialTheme.typography.labelMedium,
-                color = AccentSoft,
-            )
-            LinearProgressIndicator(
-                color = Accent,
-                trackColor = MaterialTheme.colorScheme.outline,
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-            )
         }
         Button(
             onClick = { if (state.generating) controller.stop() else controller.generate() },
@@ -1174,4 +1208,179 @@ private fun VideoDock(controller: VideoController) {
             )
         }
     }
+}
+
+
+@Composable
+private fun LocalVideoModelsSection(controller: VideoController) {
+    val state = controller.state
+    var showFolderPicker by remember { mutableStateOf(false) }
+    Text(
+        text = stringResource(R.string.video_local_summary),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedButton(
+        onClick = { showFolderPicker = true },
+        enabled = !state.generating,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.video_local_link_folder))
+    }
+    Text(
+        text = stringResource(R.string.video_local_link_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (showFolderPicker) {
+        ExternalModelPicker(
+            onDismiss = { showFolderPicker = false },
+            onSelect = {},
+            extensions = setOf("gguf", "safetensors"),
+            onSelectFolder = { path ->
+                showFolderPicker = false
+                controller.linkLocalFolder(path)
+            },
+        )
+    }
+
+    Text(
+        text = stringResource(R.string.video_local_downloads),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    LocalVideoModels.downloads.forEach { download ->
+        val installed = download.id in state.localInstalled
+        val downloading = state.localDownloading == download.id
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .background(SlateRaised)
+                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(download.name, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = "${download.summary} · ${formatGb(download.totalBytes)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            download.licenseUrl?.let { url ->
+                Text(
+                    text = stringResource(R.string.video_local_license, url),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (downloading) {
+                LinearProgressIndicator(
+                    progress = { state.localDownloadProgress },
+                    color = Accent,
+                    trackColor = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                )
+                TextButton(onClick = controller::cancelLocalDownload) {
+                    Text(stringResource(R.string.video_local_download_cancel, (state.localDownloadProgress * 100).toInt()), color = AccentSoft)
+                }
+            } else if (installed) {
+                Text(stringResource(R.string.video_local_installed), style = MaterialTheme.typography.labelMedium, color = AccentSoft)
+            } else {
+                TextButton(
+                    onClick = { controller.downloadLocalModel(download) },
+                    enabled = state.localDownloading == null,
+                ) {
+                    Text(stringResource(R.string.video_local_download), color = Accent)
+                }
+            }
+        }
+    }
+
+    if (state.models.isNotEmpty()) {
+        Text(
+            text = stringResource(R.string.video_local_installed_models),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        state.models.forEach { model ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(model.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        model.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(onClick = { controller.removeLocalModel(model) }, enabled = !state.generating) {
+                    Text(stringResource(R.string.video_local_remove), color = Danger)
+                }
+            }
+        }
+        Text(
+            text = stringResource(R.string.video_local_remove_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun formatGb(bytes: Long): String = String.format(java.util.Locale.ROOT, "%.1f GB", bytes / 1_000_000_000.0)
+
+@Composable
+private fun LocalVideoParameters(controller: VideoController) {
+    val state = controller.state
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PostInput(
+            value = state.localSteps,
+            onValueChange = controller::updateLocalSteps,
+            label = stringResource(R.string.video_local_steps),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.weight(1f),
+        )
+        PostInput(
+            value = state.localCfg,
+            onValueChange = controller::updateLocalCfg,
+            label = stringResource(R.string.video_local_cfg),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.weight(1f),
+        )
+    }
+    Text(
+        stringResource(R.string.video_local_backend),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(
+            "AUTOMATIC" to R.string.video_local_backend_auto,
+            "HEXAGON" to R.string.video_local_backend_npu,
+            "GPU" to R.string.video_local_backend_gpu,
+            "CPU" to R.string.video_local_backend_cpu,
+        ).forEach { (value, label) ->
+            FilterChip(
+                selected = state.localBackend == value,
+                onClick = { controller.updateLocalBackend(value) },
+                label = { Text(stringResource(label)) },
+            )
+        }
+    }
+    Text(
+        text = stringResource(R.string.video_local_parameters_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

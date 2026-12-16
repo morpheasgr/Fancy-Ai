@@ -18,6 +18,20 @@ VERSION_FILE="${PROJECT_ROOT}/image/src/main/jniLibs/arm64-v8a/dit_engine_versio
 
 pinned() { sed -n "s/^$1=//p" "$VERSION_FILE" | tr -d '\r'; }
 
+# Fancy AI's own changes to stable-diffusion.cpp, applied in name order on top of the pin.
+apply_patches() {
+    local patch
+    for patch in "${SCRIPT_DIR}"/patches/*.patch; do
+        [[ -e "$patch" ]] || continue
+        if git -C "$SDCPP_DIR" apply --reverse --check "$patch" 2>/dev/null; then
+            echo "Already applied: $(basename "$patch")"
+        else
+            echo "Applying $(basename "$patch")"
+            git -C "$SDCPP_DIR" apply "$patch"
+        fi
+    done
+}
+
 SDCPP_URL="${SDCPP_URL:-https://github.com/happyyzy/stable-diffusion.cpp.git}"
 SDCPP_COMMIT="${SDCPP_COMMIT:-$(pinned sdcpp_commit)}"
 GGML_COMMIT="${GGML_COMMIT:-$(pinned ggml_commit)}"
@@ -31,6 +45,7 @@ if [[ -d "${SDCPP_DIR}/.git" ]] &&
    [[ "$(git -C "$SDCPP_DIR" rev-parse HEAD 2>/dev/null)" == "$SDCPP_COMMIT" ]] &&
    [[ "$(git -C "${SDCPP_DIR}/ggml" rev-parse HEAD 2>/dev/null)" == "$GGML_COMMIT" ]]; then
     echo "stable-diffusion.cpp ${SDCPP_COMMIT} with ggml ${GGML_COMMIT} already present."
+    apply_patches
     exit 0
 fi
 
@@ -52,4 +67,5 @@ echo "Fetching ggml ${GGML_COMMIT} from ${GGML_URL}"
 git -C "$GGML_DIR" fetch -q --depth 1 origin "$GGML_COMMIT"
 git -C "$GGML_DIR" checkout -q FETCH_HEAD
 
+apply_patches
 echo "DiT engine source ready at ${SDCPP_DIR}"

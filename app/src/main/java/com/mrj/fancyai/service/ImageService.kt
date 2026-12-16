@@ -117,6 +117,50 @@ class ImageService : Service() {
             }
         }
 
+        override fun generateVideo(
+            modelDir: String?,
+            outputPath: String?,
+            startImagePath: String?,
+            prompt: String?,
+            negativePrompt: String?,
+            width: Int,
+            height: Int,
+            frames: Int,
+            fps: Int,
+            steps: Int,
+            cfg: Float,
+            flowShift: Float,
+            seed: Long,
+            withAudio: Boolean,
+            ditBackend: String?,
+            ditPower: String?,
+            livePreview: Boolean,
+            callback: IImageCallback?,
+        ) {
+            startOperation(callback, steps, cfg, "video frames=$frames", livePreview) { onProgress, onPreview ->
+                renderVideo(
+                    modelDir = requireNotNull(modelDir),
+                    outputPath = requireNotNull(outputPath),
+                    startImagePath = startImagePath.orEmpty(),
+                    prompt = prompt.orEmpty(),
+                    negativePrompt = negativePrompt.orEmpty(),
+                    width = width,
+                    height = height,
+                    frames = frames,
+                    fps = fps,
+                    steps = steps,
+                    cfg = cfg,
+                    flowShift = flowShift,
+                    seed = seed,
+                    withAudio = withAudio,
+                    ditBackend = ditBackend.orEmpty(),
+                    ditPower = ditPower.orEmpty(),
+                    onProgress = onProgress,
+                    onPreview = onPreview,
+                )
+            }
+        }
+
         override fun upscale(
             upscalerModelPath: String?,
             inputImagePath: String?,
@@ -239,7 +283,7 @@ class ImageService : Service() {
         var output: Output? = null
         launchForegroundOperation(
             operation = "$operation steps=$steps cfg=$cfg",
-            notificationText = "Generating Image...",
+            notificationText = if (operation.startsWith("video")) "Generating Video..." else "Generating Image...",
             busyMessage = "Image generation is already running.",
             onFailureDeliver = { err -> callback.onError(err) },
             onSuccessDeliver = {

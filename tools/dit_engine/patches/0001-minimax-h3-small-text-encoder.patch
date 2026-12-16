@@ -1,0 +1,264 @@
+diff --git a/src/conditioning/conditioner.hpp b/src/conditioning/conditioner.hpp
+index d5706e4..80be975 100644
+--- a/src/conditioning/conditioner.hpp
++++ b/src/conditioning/conditioner.hpp
+@@ -11,6 +11,7 @@
+ 
+ #include "core/tensor_ggml.hpp"
+ #include "core/util.h"
++#include "conditioning/h3_text_adapter.hpp"
+ #include "model/diffusion/model.hpp"
+ #include "model/te/clip.hpp"
+ #include "model/te/llm.hpp"
+@@ -1783,6 +1784,9 @@ struct AnimaConditioner : public Conditioner {
+ };
+ 
+ struct LLMEmbedder : public Conditioner {
++    // MiniMax H3 with a small encoder: the ClipProj adapter named by FANCY_H3_TEXT_ADAPTER.
++    std::shared_ptr<H3TextAdapter> h3_adapter;
++    std::string h3_adapter_path;
+     SDVersion version;
+     std::shared_ptr<BPETokenizer> tokenizer;
+     std::shared_ptr<LLM::LLMRunner> llm;
+@@ -2148,7 +2152,16 @@ struct LLMEmbedder : public Conditioner {
+             prompt_attn_range                = {0, 0};
+         } else if (sd_version_is_minimax_h3(version)) {
+             prompt_template_encode_start_idx = 0;
+-            out_layers                       = {50};
++            const char* adapter_path         = getenv("FANCY_H3_TEXT_ADAPTER");
++            const std::string wanted_adapter = adapter_path ? adapter_path : "";
++            if (wanted_adapter != h3_adapter_path) {
++                h3_adapter_path = wanted_adapter;
++                h3_adapter      = wanted_adapter.empty() ? nullptr : H3TextAdapter::open(wanted_adapter);
++                if (!wanted_adapter.empty() && !h3_adapter) {
++                    return {};
++                }
++            }
++            out_layers = {h3_adapter ? h3_adapter->tap() : 50};
+             prompt_attn_range                = {0, 0};
+ 
+             if (llm->enable_vision) {
+@@ -2901,6 +2914,16 @@ struct LLMEmbedder : public Conditioner {
+         if (hidden_states.empty()) {
+             return {};
+         }
++        if (sd_version_is_minimax_h3(version) && h3_adapter) {
++            const int64_t projection_start = ggml_time_ms();
++            hidden_states                  = h3_adapter->project(hidden_states, n_threads);
++            if (hidden_states.empty()) {
++                return {};
++            }
++            LOG_INFO("H3 text adapter: %lld tokens in %lld ms",
++                     static_cast<long long>(hidden_states.shape()[1]),
++                     static_cast<long long>(ggml_time_ms() - projection_start));
++        }
+         std::vector<sd::Tensor<float>> extra_hidden_states_vec;
+         if (sd_version_is_hunyuan_video(version) && byt5) {
+             std::vector<std::string> quoted_texts;
+diff --git a/src/conditioning/h3_text_adapter.hpp b/src/conditioning/h3_text_adapter.hpp
+new file mode 100644
+index 0000000..6fcffc1
+--- /dev/null
++++ b/src/conditioning/h3_text_adapter.hpp
+@@ -0,0 +1,201 @@
++#ifndef __SD_H3_TEXT_ADAPTER_HPP__
++#define __SD_H3_TEXT_ADAPTER_HPP__
++
++// Fancy AI: lets MiniMax H3 read a small Qwen3-VL text encoder instead of its 32B one.
++//
++// The adapter is a ClipProj file (NicoLab28/ClipProj-MiniMax-H3, MIT): an affine map fitted
++// from one hidden layer of a small encoder to the 32B layer H3 was trained on. For each token
++//     y = ((x - mean_in) / std_in) . W * std_out + mean_out
++// and the first token (the attention sink) is replaced by sink_out when the file has one.
++// W is stored [d_in, d_out]; the layer to read is the "tap" metadata entry, counted like
++// out_layers (hidden state after that many blocks, before the final norm).
++//
++// Files that also carry a residual network ("mlp.*" tensors) are refused, since applying only
++// their linear part would silently give the wrong conditioning.
++
++#include <algorithm>
++#include <cstdint>
++#include <cstring>
++#include <fstream>
++#include <memory>
++#include <string>
++#include <thread>
++#include <vector>
++
++#include "core/tensor.hpp"
++#include "core/util.h"
++#include "ggml.h"
++#include "json.hpp"
++
++class H3TextAdapter {
++public:
++    int tap() const { return tap_; }
++    int64_t input_width() const { return d_in_; }
++
++    // Returns nullptr (and logs why) when the file cannot be used.
++    static std::shared_ptr<H3TextAdapter> open(const std::string& path) {
++        std::ifstream file(path, std::ios::binary);
++        if (!file) {
++            LOG_ERROR("H3 text adapter: cannot open %s", path.c_str());
++            return nullptr;
++        }
++        uint64_t header_size = 0;
++        file.read(reinterpret_cast<char*>(&header_size), sizeof(header_size));
++        if (!file || header_size == 0 || header_size > (32ull << 20)) {
++            LOG_ERROR("H3 text adapter: %s is not a safetensors file", path.c_str());
++            return nullptr;
++        }
++        std::string header(static_cast<size_t>(header_size), '\0');
++        file.read(&header[0], static_cast<std::streamsize>(header_size));
++        if (!file) {
++            LOG_ERROR("H3 text adapter: short header in %s", path.c_str());
++            return nullptr;
++        }
++        nlohmann::json meta = nlohmann::json::parse(header, nullptr, false);
++        if (meta.is_discarded() || !meta.is_object()) {
++            LOG_ERROR("H3 text adapter: unreadable header in %s", path.c_str());
++            return nullptr;
++        }
++
++        auto adapter = std::shared_ptr<H3TextAdapter>(new H3TextAdapter());
++        for (auto it = meta.begin(); it != meta.end(); ++it) {
++            if (it.key().compare(0, 4, "mlp.") == 0) {
++                LOG_ERROR("H3 text adapter: %s has a residual network (mlp.*), which is not supported; "
++                          "use a linear-only ClipProj file", path.c_str());
++                return nullptr;
++            }
++        }
++        if (meta.contains("__metadata__") && meta["__metadata__"].contains("tap")) {
++            const auto& tap = meta["__metadata__"]["tap"];
++            adapter->tap_   = tap.is_string() ? std::atoi(tap.get<std::string>().c_str())
++                                              : (tap.is_number_integer() ? tap.get<int>() : -1);
++        }
++
++        const uint64_t data_start = sizeof(header_size) + header_size;
++        std::vector<int64_t> w_shape;
++        bool ok = read_tensor(file, meta, data_start, "W", adapter->w_, &w_shape) &&
++                  read_tensor(file, meta, data_start, "mean_in", adapter->mean_in_, nullptr) &&
++                  read_tensor(file, meta, data_start, "std_in", adapter->std_in_, nullptr) &&
++                  read_tensor(file, meta, data_start, "mean_out", adapter->mean_out_, nullptr) &&
++                  read_tensor(file, meta, data_start, "std_out", adapter->std_out_, nullptr);
++        if (ok && meta.contains("sink_out")) {
++            ok = read_tensor(file, meta, data_start, "sink_out", adapter->sink_out_, nullptr);
++        }
++        if (!ok || w_shape.size() != 2 || adapter->tap_ < 1) {
++            LOG_ERROR("H3 text adapter: %s is missing W, its statistics or its tap layer", path.c_str());
++            return nullptr;
++        }
++        adapter->d_in_  = w_shape[0];
++        adapter->d_out_ = w_shape[1];
++        const auto in   = static_cast<size_t>(adapter->d_in_);
++        const auto out  = static_cast<size_t>(adapter->d_out_);
++        if (adapter->mean_in_.size() != in || adapter->std_in_.size() != in ||
++            adapter->mean_out_.size() != out || adapter->std_out_.size() != out ||
++            (!adapter->sink_out_.empty() && adapter->sink_out_.size() != out)) {
++            LOG_ERROR("H3 text adapter: statistics in %s do not match W", path.c_str());
++            return nullptr;
++        }
++        // Fold the input normalisation into a per-channel scale so the hot loop is one fma.
++        for (size_t i = 0; i < in; ++i) {
++            adapter->std_in_[i] = adapter->std_in_[i] != 0.f ? 1.f / adapter->std_in_[i] : 0.f;
++        }
++        LOG_INFO("H3 text adapter: %s, tap %d, %lld -> %lld", path.c_str(), adapter->tap_,
++                 static_cast<long long>(adapter->d_in_), static_cast<long long>(adapter->d_out_));
++        return adapter;
++    }
++
++    // hidden: [d_in, tokens, ...]. Returns [d_out, tokens, ...], or an empty tensor on mismatch.
++    sd::Tensor<float> project(const sd::Tensor<float>& hidden, int n_threads) const {
++        if (hidden.dim() < 2 || hidden.shape()[0] != d_in_) {
++            LOG_ERROR("H3 text adapter expects a %lld-wide text encoder, got %lld; use the encoder "
++                      "the ClipProj file was fitted on",
++                      static_cast<long long>(d_in_),
++                      static_cast<long long>(hidden.dim() > 0 ? hidden.shape()[0] : 0));
++            return {};
++        }
++        std::vector<int64_t> shape = hidden.shape();
++        shape[0]                   = d_out_;
++        sd::Tensor<float> result(shape);
++        const int64_t sequence = hidden.shape()[1];
++        const int64_t rows     = hidden.numel() / d_in_;
++
++        auto run = [&](int64_t begin, int64_t end) {
++            std::vector<float> acc(static_cast<size_t>(d_out_));
++            for (int64_t row = begin; row < end; ++row) {
++                float* dst = result.data() + row * d_out_;
++                if (row % sequence == 0 && !sink_out_.empty()) {
++                    std::copy(sink_out_.begin(), sink_out_.end(), dst);
++                    continue;
++                }
++                const float* src = hidden.data() + row * d_in_;
++                std::fill(acc.begin(), acc.end(), 0.f);
++                for (int64_t i = 0; i < d_in_; ++i) {
++                    const float scaled = (src[i] - mean_in_[i]) * std_in_[i];
++                    if (scaled == 0.f) continue;
++                    const float* w = w_.data() + i * d_out_;
++                    for (int64_t o = 0; o < d_out_; ++o) acc[o] += scaled * w[o];
++                }
++                for (int64_t o = 0; o < d_out_; ++o) dst[o] = acc[o] * std_out_[o] + mean_out_[o];
++            }
++        };
++        const int64_t workers = std::clamp<int64_t>(n_threads, 1, std::max<int64_t>(1, rows));
++        std::vector<std::thread> threads;
++        for (int64_t k = 1; k < workers; ++k) {
++            threads.emplace_back(run, rows * k / workers, rows * (k + 1) / workers);
++        }
++        run(0, rows / workers);
++        for (auto& thread : threads) thread.join();
++        return result;
++    }
++
++private:
++    H3TextAdapter() = default;
++
++    static bool read_tensor(std::ifstream& file, const nlohmann::json& meta, uint64_t data_start,
++                            const char* name, std::vector<float>& out, std::vector<int64_t>* shape_out) {
++        if (!meta.contains(name)) return false;
++        const auto& entry = meta[name];
++        if (!entry.contains("dtype") || !entry.contains("shape") || !entry.contains("data_offsets")) return false;
++        const std::string dtype     = entry["dtype"].get<std::string>();
++        std::vector<int64_t> shape  = entry["shape"].get<std::vector<int64_t>>();
++        const uint64_t begin        = entry["data_offsets"][0].get<uint64_t>();
++        const uint64_t end          = entry["data_offsets"][1].get<uint64_t>();
++        int64_t count               = 1;
++        for (int64_t dim : shape) count *= dim;
++        const uint64_t element_size = dtype == "F32" ? 4 : (dtype == "F16" || dtype == "BF16") ? 2 : 0;
++        if (element_size == 0 || count <= 0 || end < begin || end - begin != static_cast<uint64_t>(count) * element_size) {
++            LOG_ERROR("H3 text adapter: tensor %s has unsupported dtype %s or a bad size", name, dtype.c_str());
++            return false;
++        }
++        std::vector<uint8_t> bytes(static_cast<size_t>(end - begin));
++        file.clear();
++        file.seekg(static_cast<std::streamoff>(data_start + begin));
++        file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
++        if (!file) return false;
++        out.resize(static_cast<size_t>(count));
++        for (int64_t i = 0; i < count; ++i) {
++            if (element_size == 4) {
++                std::memcpy(&out[i], bytes.data() + i * 4, 4);
++            } else {
++                uint16_t half;
++                std::memcpy(&half, bytes.data() + i * 2, 2);
++                if (dtype == "F16") {
++                    out[i] = ggml_fp16_to_fp32(half);
++                } else {
++                    ggml_bf16_t bf;
++                    bf.bits = half;
++                    out[i]  = ggml_bf16_to_fp32(bf);
++                }
++            }
++        }
++        if (shape_out) *shape_out = std::move(shape);
++        return true;
++    }
++
++    int tap_       = -1;
++    int64_t d_in_  = 0;
++    int64_t d_out_ = 0;
++    std::vector<float> w_, mean_in_, std_in_, mean_out_, std_out_, sink_out_;
++};
++
++#endif  // __SD_H3_TEXT_ADAPTER_HPP__

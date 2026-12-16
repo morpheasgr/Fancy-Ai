@@ -32,6 +32,26 @@ interface IImageService {
         in float[] loraStrengths,
         IImageCallback callback
     );
+    void generateVideo(
+        String modelDir,
+        String outputPath,
+        String startImagePath,
+        String prompt,
+        String negativePrompt,
+        int width,
+        int height,
+        int frames,
+        int fps,
+        int steps,
+        float cfg,
+        float flowShift,
+        long seed,
+        boolean withAudio,
+        String ditBackend,
+        String ditPower,
+        boolean livePreview,
+        IImageCallback callback
+    );
     void upscale(
         String upscalerModelPath,
         String inputImagePath,

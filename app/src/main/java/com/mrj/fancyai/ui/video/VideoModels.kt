@@ -49,13 +49,16 @@ internal enum class VideoProvider(@param:StringRes val label: Int) {
     OPENROUTER(R.string.cloud_openrouter),
     NANOGPT(R.string.cloud_nanogpt),
     DEEPINFRA(R.string.cloud_deepinfra),
+    ON_DEVICE(R.string.video_provider_on_device),
 }
 
-internal val VideoProvider.cloudProvider: CloudProvider
+/** The cloud account behind a provider; null for on-device generation. */
+internal val VideoProvider.cloudProvider: CloudProvider?
     get() = when (this) {
         VideoProvider.OPENROUTER -> CloudProvider.OPENROUTER
         VideoProvider.NANOGPT -> CloudProvider.NANOGPT
         VideoProvider.DEEPINFRA -> CloudProvider.DEEPINFRA
+        VideoProvider.ON_DEVICE -> null
     }
 
 internal enum class VideoPage(@param:StringRes val label: Int) {
@@ -154,6 +157,11 @@ internal data class VideoGenerationMetadata(
     val imageToVideo: Boolean = false,
     val costUsd: Double? = null,
     val generationDurationMs: Long? = null,
+    val onDevice: Boolean = false,
+    val frames: Int? = null,
+    val fps: Int? = null,
+    val steps: Int? = null,
+    val cfg: Float? = null,
 )
 
 internal data class VideoGenerationRequest(
@@ -181,6 +189,7 @@ internal data class VideoGenerationOutcome(
 internal enum class VideoFrameSlot { FIRST, LAST }
 
 internal enum class VideoStatusStage {
+    LOCAL,
     SUBMITTING,
     POLLING,
     DOWNLOADING,
@@ -214,6 +223,15 @@ internal data class VideoStudioState(
     val resultFile: File? = null,
     val resultMetadata: VideoGenerationMetadata? = null,
     val galleryImages: List<File> = emptyList(),
+    // On device
+    val localProgress: Int = 0,
+    val localPreview: Bitmap? = null,
+    val localSteps: String = "",
+    val localCfg: String = "",
+    val localBackend: String = "AUTOMATIC",
+    val localDownloading: String? = null,
+    val localDownloadProgress: Float = 0f,
+    val localInstalled: Set<String> = emptySet(),
 )
 
 internal class VideoCloudClient(context: Context) {
@@ -237,6 +255,7 @@ internal class VideoCloudClient(context: Context) {
                 VideoProvider.OPENROUTER -> fetchOpenRouterModels(apiKey)
                 VideoProvider.NANOGPT -> fetchNanoGptModels(apiKey)
                 VideoProvider.DEEPINFRA -> fetchDeepInfraModels(apiKey)
+                VideoProvider.ON_DEVICE -> error("On-device models are listed locally.")
             }
         }
 
@@ -249,6 +268,7 @@ internal class VideoCloudClient(context: Context) {
             VideoProvider.OPENROUTER -> generateOpenRouter(request, outputFile, onStage)
             VideoProvider.NANOGPT -> generateNanoGpt(request, outputFile, onStage)
             VideoProvider.DEEPINFRA -> generateDeepInfra(request, outputFile, onStage)
+            VideoProvider.ON_DEVICE -> error("On-device video runs through LocalVideoGenerator.")
         }
     }
 

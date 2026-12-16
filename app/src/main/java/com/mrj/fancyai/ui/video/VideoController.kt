@@ -101,7 +101,7 @@ internal class VideoController(
         state = reconcileSelection(
             state.copy(
                 provider = provider,
-                apiKey = CloudSettingsStore.cloudApiKey(app, provider.cloudProvider),
+                apiKey = provider.cloudProvider?.let { CloudSettingsStore.cloudApiKey(app, it) }.orEmpty(),
                 models = models,
                 selectedModel = selected,
                 query = loadQuery(provider),
@@ -111,11 +111,12 @@ internal class VideoController(
             ),
             selected,
         )
-        if (models.isEmpty()) fetchModels()
+        if (models.isEmpty() || provider == VideoProvider.ON_DEVICE) fetchModels()
     }
 
     fun updateApiKey(value: String) {
-        CloudSettingsStore.saveCloudApiKey(app, state.provider.cloudProvider, value)
+        val cloud = state.provider.cloudProvider ?: return
+        CloudSettingsStore.saveCloudApiKey(app, cloud, value)
         state = state.copy(apiKey = value, modelsError = null, error = null)
     }
 
@@ -125,6 +126,10 @@ internal class VideoController(
     }
 
     fun fetchModels() {
+        if (state.provider == VideoProvider.ON_DEVICE) {
+            refreshLocalModels()
+            return
+        }
         val provider = state.provider
         val key = state.apiKey.trim()
         fetchJob?.cancel()
@@ -163,6 +168,228 @@ internal class VideoController(
     fun selectModel(model: VideoModelInfo) {
         saveSelectedModel(state.provider, model)
         state = reconcileSelection(state.copy(selectedModel = model, error = null), model)
+        if (state.provider == VideoProvider.ON_DEVICE) loadLocalSettings(model.id)
+    }
+
+    // ---- On device -------------------------------------------------------------------
+
+    private var downloadJob: Job? = null
+
+    fun refreshLocalModels() {
+        scope.launch {
+            val (models, installed) = withContext(Dispatchers.IO) {
+                LocalVideoModels.list(app).map(LocalVideoModel::toInfo) to
+                    LocalVideoModels.downloads.filter { LocalVideoModels.isDownloaded(app, it) }.map { it.id }.toSet()
+            }
+            if (state.provider != VideoProvider.ON_DEVICE) return@launch
+            val currentId = state.selectedModel?.id ?: preferences.getString("selected.${VideoProvider.ON_DEVICE.name}", null)
+            val selected = models.firstOrNull { it.id == currentId } ?: models.firstOrNull()
+            state = reconcileSelection(
+                state.copy(
+                    models = models,
+                    selectedModel = selected,
+                    loadingModels = false,
+                    modelsError = null,
+                    localInstalled = installed,
+                ),
+                selected,
+            )
+            selected?.let { loadLocalSettings(it.id) }
+        }
+    }
+
+    fun linkLocalFolder(path: String) {
+        scope.launch {
+            val linked = withContext(Dispatchers.IO) { LocalVideoModels.link(app, File(path)) }
+            linked.onSuccess { model ->
+                saveSelectedModel(VideoProvider.ON_DEVICE, model.toInfo())
+                state = state.copy(selectedModel = model.toInfo(), modelsError = null)
+                refreshLocalModels()
+            }.onFailure { failure ->
+                state = state.copy(modelsError = failure.message ?: app.getString(R.string.video_local_link_failed))
+            }
+        }
+    }
+
+    fun removeLocalModel(model: VideoModelInfo) {
+        if (state.generating) return
+        scope.launch {
+            withContext(Dispatchers.IO) { LocalVideoModels.find(app, model.id)?.let(LocalVideoModels::remove) }
+            if (state.selectedModel?.id == model.id) state = state.copy(selectedModel = null)
+            refreshLocalModels()
+        }
+    }
+
+    fun downloadLocalModel(download: LocalVideoDownload) {
+        if (downloadJob?.isActive == true) return
+        state = state.copy(localDownloading = download.id, localDownloadProgress = 0f, modelsError = null)
+        downloadJob = scope.launch {
+            try {
+                val model = LocalVideoModels.download(app, download) { progress ->
+                    scope.launch(Dispatchers.Main) {
+                        if (state.localDownloading == download.id) state = state.copy(localDownloadProgress = progress)
+                    }
+                }
+                saveSelectedModel(VideoProvider.ON_DEVICE, model.toInfo())
+                state = state.copy(localDownloading = null, selectedModel = model.toInfo())
+                refreshLocalModels()
+            } catch (cancelled: CancellationException) {
+                state = state.copy(localDownloading = null)
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, VIDEO_TAG, "Video model download failed", failure)
+                state = state.copy(
+                    localDownloading = null,
+                    modelsError = failure.message ?: app.getString(R.string.video_local_download_failed),
+                )
+            }
+        }
+    }
+
+    fun cancelLocalDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        state = state.copy(localDownloading = null)
+    }
+
+    fun updateLocalSteps(value: String) {
+        val digits = value.filter(Char::isDigit).take(3)
+        state.selectedModel?.let { preferences.edit { putString("local.${it.id}.steps", digits) } }
+        state = state.copy(localSteps = digits)
+    }
+
+    fun updateLocalCfg(value: String) {
+        val cleaned = value.filter { it.isDigit() || it == '.' }.take(5)
+        state.selectedModel?.let { preferences.edit { putString("local.${it.id}.cfg", cleaned) } }
+        state = state.copy(localCfg = cleaned)
+    }
+
+    fun updateLocalBackend(value: String) {
+        preferences.edit { putString("local.backend", value) }
+        state = state.copy(localBackend = value)
+    }
+
+    private fun loadLocalSettings(id: String) {
+        val model = LocalVideoModels.find(app, id) ?: return
+        state = state.copy(
+            localSteps = preferences.getString("local.$id.steps", null) ?: model.defaultSteps.toString(),
+            localCfg = preferences.getString("local.$id.cfg", null) ?: model.defaultCfg.toString(),
+            localBackend = preferences.getString("local.backend", "AUTOMATIC") ?: "AUTOMATIC",
+        )
+        // Sizes left over from a cloud model rarely suit a phone; start from the model's own.
+        val w = state.width.toIntOrNull()
+        val h = state.height.toIntOrNull()
+        if (w == null || h == null || w * h > 1280 * 720) selectSize(model.sizes.first())
+    }
+
+    private fun generateLocal(info: VideoModelInfo) {
+        val model = LocalVideoModels.find(app, info.id) ?: run {
+            state = state.copy(error = app.getString(R.string.video_local_missing))
+            return
+        }
+        val prompt = state.prompt.trim()
+        if (prompt.isEmpty() && state.firstFrameFile == null) return
+        val seed = if (state.seedLocked) {
+            state.seed.toLongOrNull() ?: SeedPolicy.roll()
+        } else {
+            SeedPolicy.roll().also { rolled ->
+                preferences.edit { putString(KEY_SEED, rolled.toString()) }
+                state = state.copy(seed = rolled.toString())
+            }
+        }
+        val seconds = state.durationSeconds ?: info.defaultDuration ?: 2
+        val size = model.sizes.first()
+        val request = LocalVideoRequest(
+            model = model,
+            prompt = prompt,
+            negativePrompt = state.negativePrompt.trim().takeIf { info.supportsNegativePrompt }.orEmpty(),
+            width = state.width.toIntOrNull() ?: size.substringBefore('x').toInt(),
+            height = state.height.toIntOrNull() ?: size.substringAfter('x').toInt(),
+            seconds = seconds,
+            steps = state.localSteps.toIntOrNull() ?: model.defaultSteps,
+            cfg = state.localCfg.toFloatOrNull() ?: model.defaultCfg,
+            seed = seed,
+            withAudio = state.generateAudio,
+            backend = state.localBackend,
+            startImage = state.firstFrameFile?.takeIf { model.supportsStartImage },
+        )
+        state = state.copy(
+            generating = true,
+            statusStage = VideoStatusStage.LOCAL,
+            localProgress = 0,
+            error = null,
+        )
+        val startedAt = SystemClock.elapsedRealtime()
+        generationJob = scope.launch {
+            try {
+                val dir = File(File(app.filesDir, MEDIA_DIRECTORY), GENERATED_DIRECTORY).apply { mkdirs() }
+                val targetFile = File(dir, "video-${System.currentTimeMillis()}.mp4")
+                val result = LocalVideoGenerator.generate(
+                    app, request, targetFile,
+                    onProgress = { percent ->
+                        scope.launch(Dispatchers.Main) {
+                            if (state.generating) state = state.copy(localProgress = percent)
+                        }
+                    },
+                    onPreview = { preview ->
+                        scope.launch(Dispatchers.Main) {
+                            if (state.generating) {
+                                state.localPreview?.recycle()
+                                state = state.copy(localPreview = preview)
+                            } else {
+                                preview.recycle()
+                            }
+                        }
+                    },
+                )
+                val metadata = withContext(Dispatchers.IO) {
+                    val meta = VideoGenerationMetadata(
+                        cloudProvider = app.getString(VideoProvider.ON_DEVICE.label),
+                        model = model.name,
+                        prompt = prompt,
+                        negative = request.negativePrompt,
+                        durationSeconds = ((result.frames + result.fps / 2) / result.fps).coerceAtLeast(1),
+                        resolution = "${result.width}x${result.height}",
+                        audio = if (info.supportsAudio) request.withAudio else null,
+                        seed = seed,
+                        width = result.width,
+                        height = result.height,
+                        imageToVideo = request.startImage != null,
+                        generationDurationMs = SystemClock.elapsedRealtime() - startedAt,
+                        onDevice = true,
+                        frames = result.frames,
+                        fps = result.fps,
+                        steps = request.steps,
+                        cfg = request.cfg,
+                    )
+                    val sidecar = File(targetFile.parentFile, "${targetFile.nameWithoutExtension}.json")
+                    writeAtomicFile(
+                        sidecar,
+                        videoJson.encodeToString(VideoGenerationMetadata.serializer(), meta).toByteArray(Charsets.UTF_8),
+                    )
+                    meta
+                }
+                state.localPreview?.recycle()
+                state = state.copy(
+                    generating = false,
+                    statusStage = null,
+                    localPreview = null,
+                    resultFile = targetFile,
+                    resultMetadata = metadata,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, VIDEO_TAG, "On-device video generation failed", failure)
+                state.localPreview?.recycle()
+                state = state.copy(
+                    generating = false,
+                    statusStage = null,
+                    localPreview = null,
+                    error = failure.message ?: app.getString(R.string.video_generation_failed),
+                )
+            }
+        }
     }
 
     fun updatePrompt(value: String) {
@@ -289,6 +516,11 @@ internal class VideoController(
 
     fun generate() {
         val model = state.selectedModel ?: return
+        if (state.generating) return
+        if (state.provider == VideoProvider.ON_DEVICE) {
+            generateLocal(model)
+            return
+        }
         val key = state.apiKey.trim()
         if (key.isEmpty()) {
             state = state.copy(error = app.getString(R.string.cloud_key_required))
@@ -398,9 +630,11 @@ internal class VideoController(
         generationJob?.cancel()
         generationJob = null
         client.cancel()
+        state.localPreview?.recycle()
         state = state.copy(
             generating = false,
             statusStage = null,
+            localPreview = null,
             error = if (wasGenerating) app.getString(R.string.video_stopped) else state.error,
         )
     }
@@ -451,6 +685,9 @@ internal class VideoController(
                 add("${app.getString(R.string.gallery_details_audio)}: ${app.getString(if (it) R.string.gallery_audio_on else R.string.gallery_audio_off)}")
             }
             meta.seed?.let { add("${app.getString(R.string.field_seed)}: $it") }
+            meta.steps?.let { add("${app.getString(R.string.video_local_steps)}: $it") }
+            meta.cfg?.let { add("${app.getString(R.string.video_local_cfg)}: $it") }
+            if (meta.frames != null && meta.fps != null) add(app.getString(R.string.video_local_frames_fps, meta.frames, meta.fps))
             meta.costUsd?.let { add(app.getString(R.string.video_cost_reported, VideoCloudClient.formatUsdValue(it))) }
             meta.generationDurationMs?.let {
                 add(app.getString(R.string.aura_generation_duration, DateUtils.formatElapsedTime((it + 500L) / 1000L)))
@@ -462,6 +699,7 @@ internal class VideoController(
 
     fun release() {
         fetchJob?.cancel()
+        downloadJob?.cancel()
         generationJob?.cancel()
         client.cancel()
         state.firstFramePreview?.recycle()
@@ -491,7 +729,7 @@ internal class VideoController(
         return reconcileSelection(
             VideoStudioState(
                 provider = provider,
-                apiKey = CloudSettingsStore.cloudApiKey(app, provider.cloudProvider),
+                apiKey = provider.cloudProvider?.let { CloudSettingsStore.cloudApiKey(app, it) }.orEmpty(),
                 models = models,
                 selectedModel = selected,
                 query = loadQuery(provider),

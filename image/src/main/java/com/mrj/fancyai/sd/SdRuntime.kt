@@ -17,6 +17,8 @@ const val DIT_MODEL_FLUX1 = 6
 const val DIT_MODEL_ANIMA = 7
 const val DIT_MODEL_SD15 = 8
 const val DIT_MODEL_SDXL = 9
+const val DIT_MODEL_WAN = 10
+const val DIT_MODEL_MINIMAX_H3 = 11
 private const val ANIMA_OPFUSION_MASK = "246"
 
 fun interface NativeImageProgress {
@@ -333,7 +335,19 @@ private fun detectKindFromSafetensors(dir: File): Int? {
     }.getOrNull()
 }
 
+/** Video model folders carry a WAN or H3 marker; linked ones are also recognised by name. */
+fun detectVideoModelKind(dir: File): Int? {
+    if (File(dir, "WAN").exists()) return DIT_MODEL_WAN
+    if (File(dir, "H3").exists()) return DIT_MODEL_MINIMAX_H3
+    val name = dir.name.lowercase()
+    if (name.contains("minimax") || Regex("(^|[^a-z0-9])h3([^a-z0-9]|$)").containsMatchIn(name)) return DIT_MODEL_MINIMAX_H3
+    if (name.contains("wan")) return DIT_MODEL_WAN
+    return null
+}
+
 fun detectDitModelKind(dir: File): Int {
+    if (File(dir, "WAN").exists()) return DIT_MODEL_WAN
+    if (File(dir, "H3").exists()) return DIT_MODEL_MINIMAX_H3
     if (File(dir, "SDXL").exists()) return DIT_MODEL_SDXL
     if (File(dir, "SD15").exists()) return DIT_MODEL_SD15
     if (File(dir, "Z_IMAGE").exists() || File(dir, "ZIT").exists()) return DIT_MODEL_Z_IMAGE
@@ -483,6 +497,76 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
 
     override fun unload() = DitDiffusion.nativeUnload()
     override fun cancel() = DitDiffusion.nativeCancel()
+
+    /** Raw output of a video generation: RGB8 frames back to back in [framesFile]. */
+    data class VideoFrames(
+        val framesFile: File,
+        val width: Int,
+        val height: Int,
+        val frameCount: Int,
+        val audioFile: File?,
+        val audioSamplesPerChannel: Int,
+        val audioChannels: Int,
+        val audioSampleRate: Int,
+    )
+
+    fun generateVideo(
+        prompt: String,
+        negative: String,
+        width: Int,
+        height: Int,
+        frames: Int,
+        fps: Int,
+        steps: Int,
+        cfg: Float,
+        flowShift: Float,
+        seed: Long,
+        startImage: Bitmap?,
+        sampler: String,
+        scheduler: String,
+        framesFile: File,
+        audioFile: File,
+        onProgress: (Int) -> Unit,
+        onPreview: ((Bitmap) -> Unit)?,
+    ): VideoFrames {
+        val result = DitDiffusion.nativeGenerateVideo(
+            prompt = prompt,
+            negativePrompt = negative,
+            width = width,
+            height = height,
+            frames = frames,
+            fps = fps,
+            steps = steps,
+            cfg = cfg,
+            flowShift = flowShift,
+            seed = seed,
+            startImage = startImage,
+            endImage = null,
+            sampler = sampler,
+            scheduler = scheduler,
+            cacheMode = "",
+            loraPaths = null,
+            loraStrengths = null,
+            framesPath = framesFile.path,
+            audioPath = audioFile.path,
+            progress = onProgress,
+            preview = onPreview?.let { callback -> NativeImagePreview { bitmap -> callback(bitmap) } },
+        )
+        if (result == null || result.size < 6) {
+            if (DitDiffusion.nativeWasCancelled()) throw CancellationException("Video generation cancelled")
+            throw NativeInferenceException("${DitDiffusion.nativeLastError()} | $loadedFacts res=${width}x$height frames=$frames steps=$steps")
+        }
+        return VideoFrames(
+            framesFile = framesFile,
+            width = result[0],
+            height = result[1],
+            frameCount = result[2],
+            audioFile = audioFile.takeIf { result[3] > 0 && result[4] > 0 && it.isFile },
+            audioSamplesPerChannel = result[3],
+            audioChannels = result[4],
+            audioSampleRate = result[5],
+        )
+    }
 
     override fun generate(
         prompt: String,
