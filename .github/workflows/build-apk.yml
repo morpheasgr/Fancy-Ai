@@ -8,7 +8,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  # write: pushes to main publish the APK as a GitHub release (see the last step).
+  contents: write
 
 env:
   # Must match compileSdk / ndkVersion / externalNativeBuild.cmake.version in the module build files.
@@ -33,6 +34,9 @@ jobs:
 
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          # Full history and tags, for the release notes.
+          fetch-depth: 0
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -131,3 +135,25 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub release
+        # Only main publishes; other branches keep their APK as a workflow artifact.
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="4.83.${GITHUB_RUN_NUMBER}"
+          APK="FancyAI-${VERSION}.apk"
+          cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" "$APK"
+          {
+            echo "Fancy AI ${VERSION}, built from ${GITHUB_SHA:0:7}."
+            echo
+            echo "Changes since the previous release:"
+            PREV=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+            if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then
+              git log --format='- %s' "$PREV..HEAD"
+            else
+              git log --format='- %s' -n 20
+            fi
+          } > notes.md
+          gh release create "v${VERSION}" "$APK" --target "$GITHUB_SHA" --title "Fancy AI ${VERSION}" --notes-file notes.md

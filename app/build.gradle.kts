@@ -36,9 +36,10 @@ extensions.configure<ApplicationExtension> {
         minSdk = 33
         targetSdk = 37
         versionCode = 103
-        // 4.83 source with the fork's additions; CI builds append their run number
-        // so each installed build can be told apart in Settings > About.
-        versionName = "4.83-fork" + (System.getenv("GITHUB_RUN_NUMBER")?.let { ".$it" } ?: "")
+        // 4.83 source with this fork's additions. CI builds add their run number as a third
+        // part (4.83.<run>), so each build is identifiable in Settings > About and the in-app
+        // updater can compare it with this fork's GitHub releases.
+        versionName = "4.83." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
         ndk {
             abiFilters.add("arm64-v8a")
         }

@@ -114,6 +114,14 @@ You are free to use, modify, and distribute this software under the terms of the
 
 Needs JDK 21, Android platform `android-37.0`, NDK `30.0.16248370`, CMake `4.1.2` and the
 Hexagon SDK 6.7.0.0 Community Edition (`HEXAGON_SDK_ROOT` or `hexagon.sdk.dir` in
-`local.properties`). The `Build APK` GitHub Actions workflow does all of this and uploads
-the debug APK as a run artifact.
+`local.properties`). The `Build APK` GitHub Actions workflow does all of this and builds a
+signed release APK (version `4.83.<run number>`). Every push to `main` publishes it on the
+Releases page, which the app's own update check reads; other branches keep it as a run artifact.
+
+Release signing uses the `RELEASE_KEYSTORE_BASE64` and `RELEASE_KEYSTORE_PASSWORD` repository
+secrets. Without them each build is signed with a one-off key and cannot update an earlier install.
+
+Additions in this fork: inpainting masks and reference images in Image Generation, linking
+model folders from other apps (e.g. Nightmare) in place, gallery Move to… and Edit, and a
+models/LoRAs/media folder backup in Settings → Backup.
 

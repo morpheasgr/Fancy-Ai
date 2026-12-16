@@ -216,7 +216,7 @@ class InAppUpdater(private val activity: ComponentActivity) {
     companion object {
         private const val TAG = "InAppUpdate"
         private const val LATEST_RELEASE_URL =
-            "https://api.github.com/repos/Mr-J-369/Fancy-Ai/releases/latest"
+            "https://api.github.com/repos/morpheasgr/Fancy-Ai/releases/latest"
 
 
         @Volatile private var checking = false
