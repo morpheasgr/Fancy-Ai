@@ -220,6 +220,18 @@ internal class AuraController(
                 }
                 ?: refreshed
             if (state.engine != AuraEngine.LOCAL && state.engine != AuraEngine.NANOGPT) reloadRemoteSettings()
+            preferences.getString(KEY_PENDING_SOURCE, null)?.let { path ->
+                preferences.edit { remove(KEY_PENDING_SOURCE) }
+                val image = File(path)
+                if (image.isFile) {
+                    page = AuraPage.STUDIO
+                    if (state.engine == AuraEngine.LOCAL && state.selectedModel == null) {
+                        state = state.copy(error = app.getString(R.string.aura_no_model))
+                    } else {
+                        chooseSource(Uri.fromFile(image))
+                    }
+                }
+            }
         }
     }
 

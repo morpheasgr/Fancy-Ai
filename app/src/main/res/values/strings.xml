@@ -617,4 +617,13 @@
     <string name="video_refresh_prompt">Refresh the model list to browse available video models, capabilities, and pricing.</string>
     <string name="video_no_pricing_details">No detailed pricing breakdown reported.</string>
     <string name="voice_character_use_settings">Same as Settings · Voice &amp; Audio</string>
+    <string name="gallery_edit_in_aura">Edit in Image Generation</string>
+    <string name="gallery_edit_in_aura_note">Opens it as the source image, with its prompt and settings, so you can paint a mask or redraw it.</string>
+    <string name="gallery_edit_rotate_left">Rotate left</string>
+    <string name="gallery_edit_rotate_right">Rotate right</string>
+    <string name="gallery_edit_flip_horizontal">Flip horizontally</string>
+    <string name="gallery_edit_flip_vertical">Flip vertically</string>
+    <string name="gallery_edit_copy_note">Rotations and flips are saved as a new copy; the original stays as it is.</string>
+    <string name="gallery_edit_saved">Edited copy saved.</string>
+    <string name="gallery_edit_failed">The image could not be edited.</string>
 </resources>

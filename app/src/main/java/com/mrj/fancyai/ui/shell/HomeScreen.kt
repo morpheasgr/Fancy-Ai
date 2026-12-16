@@ -232,10 +232,16 @@ private fun HomeNavigationState.entries(context: Context, engineStatus: EngineSt
         entry(HomeDestination.Dare) { com.mrj.fancyai.ui.dare.DareScreen(onBack) }
         entry(HomeDestination.FileManager) { FileManagerScreen(onBack = onBack) }
         entry(HomeDestination.Gallery) {
-            GalleryScreen(onBack = {
-                destination.value = galleryReturnDestination
-                galleryReturnDestination = HomeDestination.Home
-            })
+            GalleryScreen(
+                onBack = {
+                    destination.value = galleryReturnDestination
+                    galleryReturnDestination = HomeDestination.Home
+                },
+                onEditInAura = {
+                    galleryReturnDestination = HomeDestination.Home
+                    destination.value = HomeDestination.Aura
+                },
+            )
         }
         entry(HomeDestination.Games) { GamesScreen(onBack) }
         entry(HomeDestination.Groups) { GroupsScreen(onBack) }

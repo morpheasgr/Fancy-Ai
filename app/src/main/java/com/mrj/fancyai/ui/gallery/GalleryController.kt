@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
@@ -27,6 +28,7 @@ import com.mrj.fancyai.ui.aura.KEY_CUSTOM_HEIGHT
 import com.mrj.fancyai.ui.aura.KEY_CUSTOM_WIDTH
 import com.mrj.fancyai.ui.aura.KEY_MODEL
 import com.mrj.fancyai.ui.aura.KEY_NEGATIVE_PROMPT
+import com.mrj.fancyai.ui.aura.KEY_PENDING_SOURCE
 import com.mrj.fancyai.ui.aura.KEY_PROMPT
 import com.mrj.fancyai.ui.aura.KEY_SAMPLER
 import com.mrj.fancyai.ui.aura.KEY_SEED
@@ -144,6 +146,41 @@ internal class GalleryController(
             notice = failure.message ?: context.getString(R.string.aura_upscale_failed)
         } finally {
             upscaleProgress = null
+        }
+    }
+
+    /** Saves a rotated or flipped copy of [file] next to it, keeping its generation details. */
+    suspend fun transformCopy(file: File, edit: GalleryEdit) {
+        try {
+            withContext(Dispatchers.IO) {
+                val source = BitmapFactory.decodeFile(file.path) ?: error("Could not read ${file.name}")
+                val matrix = Matrix().apply {
+                    when (edit) {
+                        GalleryEdit.ROTATE_LEFT -> postRotate(-90f)
+                        GalleryEdit.ROTATE_RIGHT -> postRotate(90f)
+                        GalleryEdit.FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                        GalleryEdit.FLIP_VERTICAL -> postScale(1f, -1f)
+                    }
+                }
+                val edited = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+                var target = File(file.parentFile, "${file.nameWithoutExtension}-edited.jpg")
+                var n = 2
+                while (target.exists()) target = File(file.parentFile, "${file.nameWithoutExtension}-edited-${n++}.jpg")
+                try {
+                    target.outputStream().use { edited.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                } finally {
+                    if (edited !== source) edited.recycle()
+                    source.recycle()
+                }
+                auraSidecar(file)?.copyTo(File(target.parentFile, "${target.nameWithoutExtension}.json"))
+            }
+            notice = context.getString(R.string.gallery_edit_saved)
+            revision++
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppLog.write(Log.ERROR, "Gallery", "Image edit failed", failure)
+            notice = context.getString(R.string.gallery_edit_failed)
         }
     }
 
@@ -412,6 +449,16 @@ internal fun applyGalleryDetailsToAura(context: Context, details: GalleryDetails
             if (details.width > 0) putString("model.$targetName.$KEY_CUSTOM_WIDTH", details.width.toString())
             if (details.height > 0) putString("model.$targetName.$KEY_CUSTOM_HEIGHT", details.height.toString())
         }
+    }
+}
+
+internal enum class GalleryEdit { ROTATE_LEFT, ROTATE_RIGHT, FLIP_HORIZONTAL, FLIP_VERTICAL }
+
+/** Queues [file] as Image Generation's source image, with its prompt and settings when it has them. */
+internal fun sendGalleryImageToAura(context: Context, file: File) {
+    applyGalleryDetailsToAura(context, readDetails(file))
+    context.getSharedPreferences(AURA_PREFERENCES, Context.MODE_PRIVATE).edit {
+        putString(KEY_PENDING_SOURCE, file.absolutePath)
     }
 }
 

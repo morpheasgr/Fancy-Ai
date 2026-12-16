@@ -446,6 +446,8 @@ internal const val KEY_MODEL = "model"
 internal const val KEY_UPSCALER = "upscaler"
 internal const val KEY_PROMPT_PREFIX = "prompt_prefix_draft"
 internal const val KEY_PROMPT = "prompt_draft"
+/** An image the gallery sent to be edited; consumed on the next refresh. */
+internal const val KEY_PENDING_SOURCE = "pending_source"
 internal const val KEY_NEGATIVE_PROMPT = "negative_prompt_draft"
 internal const val KEY_STEPS = "steps"
 internal const val KEY_CFG = "cfg"

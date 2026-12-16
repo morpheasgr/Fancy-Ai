@@ -89,7 +89,13 @@ import java.util.Locale
 
 
 @Composable
-internal fun GalleryScreen(onBack: () -> Unit, initialCharacter: CharacterCard? = null, onAppliedToAura: (() -> Unit)? = null) {
+internal fun GalleryScreen(
+    onBack: () -> Unit,
+    initialCharacter: CharacterCard? = null,
+    onAppliedToAura: (() -> Unit)? = null,
+    /** Opens Image Generation after an image was sent there to be edited; null hides that option. */
+    onEditInAura: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
@@ -151,7 +157,7 @@ internal fun GalleryScreen(onBack: () -> Unit, initialCharacter: CharacterCard? 
             if (isVideoFile(file)) exportVideo.launch(file.name) else exportImage.launch(file.name)
         }
     }
-    GalleryDialogs(controller, context, scope)
+    GalleryDialogs(controller, context, scope, onEditInAura)
 }
 
 @Composable
@@ -306,6 +312,7 @@ private fun GalleryDialogs(
     controller: GalleryController,
     context: android.content.Context,
     scope: kotlinx.coroutines.CoroutineScope,
+    onEditInAura: (() -> Unit)?,
 ) = with(controller) {
     details?.let { value ->
         DetailsDialog(
@@ -321,7 +328,20 @@ private fun GalleryDialogs(
         EditImageDialog(
             file = targetFile,
             onDismiss = { editing = null },
-        )
+            onEditInAura = onEditInAura?.let { open ->
+                {
+                    editing = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { sendGalleryImageToAura(context, targetFile) }
+                        viewing = null
+                        open()
+                    }
+                }
+            },
+        ) { edit ->
+            editing = null
+            scope.launch { transformCopy(targetFile, edit) }
+        }
     }
     if (moving.isNotEmpty()) {
         GalleryMoveDialog(
@@ -657,22 +677,46 @@ internal fun DetailsDialog(details: GalleryDetails, onCopy: (String) -> Unit, on
 internal fun EditImageDialog(
     file: File,
     onDismiss: () -> Unit,
+    onEditInAura: (() -> Unit)?,
+    onTransform: (GalleryEdit) -> Unit,
 ) {
     AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.action_edit), style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column {
+            Column(Modifier.fillMaxWidth()) {
                 Text(
                     file.name,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
+                if (onEditInAura != null) {
+                    TextButton(onClick = onEditInAura, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.gallery_edit_in_aura), modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        stringResource(R.string.gallery_edit_in_aura_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+                    )
+                }
+                listOf(
+                    GalleryEdit.ROTATE_LEFT to R.string.gallery_edit_rotate_left,
+                    GalleryEdit.ROTATE_RIGHT to R.string.gallery_edit_rotate_right,
+                    GalleryEdit.FLIP_HORIZONTAL to R.string.gallery_edit_flip_horizontal,
+                    GalleryEdit.FLIP_VERTICAL to R.string.gallery_edit_flip_vertical,
+                ).forEach { (edit, label) ->
+                    TextButton(onClick = { onTransform(edit) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(label), modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 Text(
-                    stringResource(R.string.action_edit) + " options coming soon.",
+                    stringResource(R.string.gallery_edit_copy_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, top = 4.dp),
                 )
             }
         },
