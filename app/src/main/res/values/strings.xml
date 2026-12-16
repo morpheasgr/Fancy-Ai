@@ -616,4 +616,5 @@
     <string name="video_frame_required_note">This image-to-video model requires a start frame image.</string>
     <string name="video_refresh_prompt">Refresh the model list to browse available video models, capabilities, and pricing.</string>
     <string name="video_no_pricing_details">No detailed pricing breakdown reported.</string>
+    <string name="voice_character_use_settings">Same as Settings · Voice &amp; Audio</string>
 </resources>

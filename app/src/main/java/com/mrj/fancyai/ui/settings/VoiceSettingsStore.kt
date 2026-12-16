@@ -301,9 +301,9 @@ internal fun CharacterVoiceSetting(characterId: String) {
         EnumSelector(
             title = stringResource(R.string.voice_title),
             selected = voices.firstOrNull { it.key == selected }?.name
-                ?: stringResource(R.string.voice_choose_model),
+                ?: stringResource(R.string.voice_character_use_settings),
             options = listOf(
-                "" to {
+                stringResource(R.string.voice_character_use_settings) to {
                     VoiceLibrary.assign(context, characterId, "")
                     selected = ""
                 },
