@@ -7,6 +7,18 @@ import android.net.Uri
 import android.speech.SpeechRecognizer
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +34,7 @@ import com.mrj.fancyai.service.voice.LocalVoicePack
 import com.mrj.fancyai.service.voice.SavedVoice
 import com.mrj.fancyai.service.voice.VoiceLibrary
 import com.mrj.fancyai.service.voice.VoiceModelKind
+import com.mrj.fancyai.service.voice.VoiceShape
 import com.mrj.fancyai.service.voice.VoiceSttEngine
 import com.mrj.fancyai.service.voice.VoiceTtsEngine
 import com.mrj.fancyai.ui.aura.EnumSelector
@@ -125,6 +138,24 @@ internal object VoiceSettingsStore {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit { putInt("playback_characters", value.coerceIn(25, 250)) }
     }
 
+    fun kokoroShape(context: Context): VoiceShape =
+        VoiceShape.decode(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString("kokoro_shape", null)) ?: VoiceShape()
+
+    fun saveKokoroShape(context: Context, shape: VoiceShape) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit { putString("kokoro_shape", shape.encode()) }
+    }
+
+    /** A character's own shaping, or null to follow the Voice settings. */
+    fun characterShape(context: Context, characterId: String): VoiceShape? =
+        VoiceShape.decode(context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getString("character_shape@$characterId", null))
+
+    fun saveCharacterShape(context: Context, characterId: String, shape: VoiceShape?) {
+        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit {
+            if (shape == null) remove("character_shape@$characterId")
+            else putString("character_shape@$characterId", if (shape.neutral) "p1.00f1.00s1.00" else shape.encode())
+        }
+    }
+
     fun skipActions(context: Context): Boolean = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean("playback_skip_actions", true)
 
     fun saveSkipActions(context: Context, value: Boolean) {
@@ -160,12 +191,16 @@ internal object VoiceEngineFactory {
         return (if (assigned != null) VoiceProvider.LOCAL else
             VoiceSettingsStore.provider(context, VoiceModelKind.TTS)).let { provider ->
             val model = assigned?.model ?: VoiceSettingsStore.model(context, VoiceModelKind.TTS, provider)
+            val voice = assigned?.id ?: VoiceSettingsStore.voice(context, provider, model)
+            val shape = if (provider == VoiceProvider.LOCAL && model == LocalVoicePack.KOKORO.id) {
+                characterId?.let { VoiceSettingsStore.characterShape(context, it) } ?: VoiceSettingsStore.kokoroShape(context)
+            } else null
             VoiceTtsEngine(
                 context = context,
                 provider = provider.name,
                 apiKey = VoiceSettingsStore.apiKey(context, provider),
                 model = model,
-                voice = assigned?.id ?: VoiceSettingsStore.voice(context, provider, model),
+                voice = VoiceShape.attach(voice, shape),
             )
         }
     }
@@ -314,5 +349,63 @@ internal fun CharacterVoiceSetting(characterId: String) {
                 }
             },
         )
+    }
+    // Shaping applies to Kokoro, whether assigned here or chosen in Voice settings.
+    val kokoro = voices.firstOrNull { it.key == selected }?.model?.let { it == LocalVoicePack.KOKORO.id }
+        ?: (VoiceSettingsStore.provider(context, VoiceModelKind.TTS) == VoiceProvider.LOCAL &&
+            VoiceSettingsStore.model(context, VoiceModelKind.TTS, VoiceProvider.LOCAL) == LocalVoicePack.KOKORO.id)
+    if (!kokoro) return
+    var own by remember(context, characterId) { mutableStateOf(VoiceSettingsStore.characterShape(context, characterId)) }
+    val scope = rememberCoroutineScope()
+    val preview = remember { AtomicReference<VoiceTtsEngine?>() }
+    var previewing by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) { onDispose { preview.getAndSet(null)?.release() } }
+    fun stopPreview() { preview.getAndSet(null)?.release(); previewing = false }
+    Column(Modifier.padding(top = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.voice_shape_character), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    stringResource(if (own == null) R.string.voice_shape_character_follow else R.string.voice_shape_character_own),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = own != null,
+                onCheckedChange = { enabled ->
+                    stopPreview()
+                    own = if (enabled) VoiceSettingsStore.kokoroShape(context) else null
+                    VoiceSettingsStore.saveCharacterShape(context, characterId, own)
+                },
+            )
+        }
+        own?.let { shape ->
+            VoiceShapeControls(shape) {
+                stopPreview()
+                own = it
+                VoiceSettingsStore.saveCharacterShape(context, characterId, it)
+            }
+        }
+        val sample = stringResource(R.string.voice_shape_preview_text)
+        TextButton(
+            onClick = {
+                if (previewing) { stopPreview(); return@TextButton }
+                previewing = true
+                scope.launch {
+                    val engine = VoiceEngineFactory.tts(context, characterId)
+                    preview.getAndSet(engine)?.release()
+                    try { engine.speak(sample) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) {}
+                    finally {
+                        if (preview.compareAndSet(engine, null)) engine.release()
+                        previewing = false
+                    }
+                }
+            },
+        ) {
+            Text(stringResource(if (previewing) R.string.voice_shape_preview_stop else R.string.voice_shape_preview))
+        }
     }
 }

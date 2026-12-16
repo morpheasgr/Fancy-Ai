@@ -409,30 +409,68 @@ internal fun spokenPhrases(chunks: Flow<String>, minimumCharacters: Int, skipAct
     if (remainder.isNotEmpty()) emit(remainder)
 }
 
+/**
+ * Drops roleplay actions (`*waves*`) from speech but keeps emphasis (`I *really* mean it`).
+ * A single-star span counts as an action only when it starts a sentence or line and is
+ * followed by whitespace or the end; anything else is read aloud without the stars.
+ * Bold markers (`**`) are silent.
+ */
 private class SpeechActionFilter(private val pending: StringBuilder) {
-    private var action = false
     private var stars = 0
     private var escaped = false
+    private var span: StringBuilder? = null
+    private var spanAtBoundary = false
+    private var closed: String? = null
+    private var closedAtBoundary = false
 
     fun append(character: Char?) {
         if (escaped) {
-            if (!action) pending.append(if (character == '*') "*" else "\\${character?.toString().orEmpty()}")
             escaped = false
-        } else if (character == '*') {
-            stars++
-        } else {
-            when {
-                stars == 1 && action -> {
-                    action = false
-                    if (pending.lastOrNull()?.isWhitespace() == false) pending.append(' ')
+            output(if (character == '*') "*" else "\\${character?.toString().orEmpty()}", character)
+            if (character == null) finish()
+            return
+        }
+        if (character == '*') { stars++; return }
+        if (stars > 0) {
+            closed?.let { resolve(it, '*') }
+            if (stars == 1) {
+                val open = span
+                when {
+                    open != null -> { closed = open.toString(); closedAtBoundary = spanAtBoundary; span = null }
+                    character != null && !character.isWhitespace() -> { spanAtBoundary = atBoundary(); span = StringBuilder() }
                 }
-                stars == 1 && character?.isWhitespace() == false -> action = true
-                !action -> repeat(stars) { pending.append('*') }
             }
             stars = 0
-            if (character == '\\') escaped = true
-            else if (!action && character != null) pending.append(character)
         }
+        when (character) {
+            null -> finish()
+            '\\' -> escaped = true
+            else -> output(character.toString(), character)
+        }
+    }
+
+    private fun output(text: String, next: Char?) {
+        closed?.let { resolve(it, next) }
+        span?.append(text) ?: pending.append(text)
+    }
+
+    private fun resolve(text: String, next: Char?) {
+        closed = null
+        if (closedAtBoundary && (next == null || next.isWhitespace())) {
+            if (pending.lastOrNull()?.isWhitespace() == false) pending.append(' ')
+        } else pending.append(text)
+    }
+
+    private fun finish() {
+        closed?.let { resolve(it, null) }
+        span?.let { if (!spanAtBoundary) pending.append(it) }
+        span = null
+    }
+
+    private fun atBoundary(): Boolean {
+        val trimmed = pending.trimEnd()
+        if (trimmed.isEmpty() || pending.substring(trimmed.length).contains('\n')) return true
+        return trimmed.last() in ".!?…。！？:;)\"”\n"
     }
 }
 

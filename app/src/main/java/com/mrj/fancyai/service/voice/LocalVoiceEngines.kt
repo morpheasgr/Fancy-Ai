@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import androidx.annotation.Keep
 import androidx.annotation.RequiresPermission
+import com.k2fsa.sherpa.onnx.GeneratedAudio
 import com.k2fsa.sherpa.onnx.GenerationConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -134,8 +135,10 @@ internal class LocalSttEngine(private val context: Context, private val model: S
 internal class LocalTtsEngine(
     private val context: Context,
     private val model: String,
-    private val voice: String,
+    shapedVoice: String,
 ) : TtsEngine {
+    private val voice = VoiceShape.split(shapedVoice).first
+    private val shape = VoiceShape.split(shapedVoice).second
     private val lock = Mutex()
     private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val player = VoiceAudioPlayer(context)
@@ -162,8 +165,10 @@ internal class LocalTtsEngine(
                             val sentence = text.substring(start, end).trim()
                             if (sentence.isNotEmpty()) {
                                 val coroutine = coroutineContext
-                                val audio = tts.generateWithConfigAndCallback(sentence, config,
+                                val raw = tts.generateWithConfigAndCallback(sentence, config,
                                     VoiceGenerationCallback { !stopped.get() && coroutine[kotlinx.coroutines.Job]!!.isActive })
+                                val audio = if (raw.samples.isEmpty() || (shape.pitch == 1f && shape.formant == 1f)) raw
+                                    else GeneratedAudio(VoiceShaper.apply(raw.samples, raw.sampleRate, shape.pitch, shape.formant), raw.sampleRate)
                                 coroutineContext.ensureActive()
                                 if (stopped.get()) throw CancellationException("Speech output stopped")
                                 val file = File(context.cacheDir, "speech-${UUID.randomUUID()}.wav")
@@ -237,14 +242,14 @@ internal class LocalTtsEngine(
                     if (text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } || Locale.getDefault().language == "zh") 45 else 3
                 } else requireNotNull(voice.toIntOrNull())
                 require(sid in 0 until tts.numSpeakers())
-                GenerationConfig(sid = sid)
+                GenerationConfig(sid = sid, speed = shape.speed)
             }
             LocalVoicePack.SUPERTONIC -> {
                 val sid = requireNotNull(voice.substringBefore('@').toIntOrNull())
                 val language = voice.substringAfter('@', "")
                 require(sid in 0 until tts.numSpeakers())
                 require(language in LocalVoicePack.supertonicLanguageCodes)
-                GenerationConfig(sid = sid, numSteps = 8, extra = mapOf("lang" to language))
+                GenerationConfig(sid = sid, speed = shape.speed, numSteps = 8, extra = mapOf("lang" to language))
             }
             else -> error("Not a speech output pack")
         }

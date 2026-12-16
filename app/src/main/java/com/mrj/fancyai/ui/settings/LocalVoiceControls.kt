@@ -43,11 +43,14 @@ import com.mrj.fancyai.service.voice.LocalVoicePack
 import com.mrj.fancyai.service.voice.SavedVoice
 import com.mrj.fancyai.service.voice.VoiceLibrary
 import com.mrj.fancyai.service.voice.VoiceModelKind
+import com.mrj.fancyai.service.voice.VoiceShape
+import com.mrj.fancyai.ui.aura.ValueSlider
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.PostInput
 import com.mrj.fancyai.ui.theme.Accent
 import java.io.File
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 internal fun LocalVoiceControls(
@@ -228,6 +231,20 @@ private fun SavedVoiceControls(
     }
     if (model == LocalVoicePack.SUPERTONIC.id) {
         SupertonicLanguageControl(onChanged, stopSpeech)
+    }
+    if (model == LocalVoicePack.KOKORO.id) {
+        var shape by remember { mutableStateOf(VoiceSettingsStore.kokoroShape(context)) }
+        Text(
+            stringResource(R.string.voice_shape_title),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        VoiceShapeControls(shape) {
+            stopSpeech()
+            shape = it
+            VoiceSettingsStore.saveKokoroShape(context, it)
+            onChanged()
+        }
     }
     if (model == LocalVoicePack.POCKET.id) {
         PocketVoiceEditor(
@@ -437,4 +454,50 @@ private fun VoiceChooser(
             }
         },
     )
+}
+
+@Composable
+internal fun VoiceShapeControls(shape: VoiceShape, onShape: (VoiceShape) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+        Text(
+            stringResource(R.string.voice_shape_detail),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ValueSlider(
+            label = stringResource(R.string.voice_shape_pitch),
+            value = shape.pitch,
+            valueText = "×" + String.format(Locale.ROOT, "%.2f", shape.pitch),
+            range = VoiceShape.PITCH_RANGE,
+            onValueChange = { onShape(shape.copy(pitch = (it * 20).roundToInt() / 20f)) },
+        )
+        ValueSlider(
+            label = stringResource(R.string.voice_shape_formant),
+            value = shape.formant,
+            valueText = "×" + String.format(Locale.ROOT, "%.2f", shape.formant),
+            range = VoiceShape.FORMANT_RANGE,
+            onValueChange = { onShape(shape.copy(formant = (it * 20).roundToInt() / 20f)) },
+        )
+        ValueSlider(
+            label = stringResource(R.string.voice_shape_speed),
+            value = shape.speed,
+            valueText = "×" + String.format(Locale.ROOT, "%.2f", shape.speed),
+            range = VoiceShape.SPEED_RANGE,
+            onValueChange = { onShape(shape.copy(speed = (it * 20).roundToInt() / 20f)) },
+        )
+        FlowRow {
+            TextButton(onClick = { onShape(VoiceShape(pitch = 1.4f, formant = 1.2f, speed = 0.9f)) }) {
+                Text(stringResource(R.string.voice_shape_lighter))
+            }
+            TextButton(onClick = { onShape(VoiceShape(pitch = 1.2f, formant = 1.1f, speed = 1f)) }) {
+                Text(stringResource(R.string.voice_shape_slightly_lighter))
+            }
+            TextButton(onClick = { onShape(VoiceShape(pitch = 0.8f, formant = 0.9f, speed = 1f)) }) {
+                Text(stringResource(R.string.voice_shape_deeper))
+            }
+            TextButton(enabled = !shape.neutral, onClick = { onShape(VoiceShape()) }) {
+                Text(stringResource(R.string.voice_shape_reset))
+            }
+        }
+    }
 }

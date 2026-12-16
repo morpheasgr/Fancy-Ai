@@ -652,4 +652,19 @@
     <string name="gallery_edit_copy_note">Rotations and flips are saved as a new copy; the original stays as it is.</string>
     <string name="gallery_edit_saved">Edited copy saved.</string>
     <string name="gallery_edit_failed">The image could not be edited.</string>
+    <string name="voice_shape_title">Voice shaping</string>
+    <string name="voice_shape_detail">Reshape the Kokoro voice. Formant changes the size of the voice, pitch its note. Formant ×1.2 with pitch ×1.4 turns a deep voice lighter and keeps its accent.</string>
+    <string name="voice_shape_pitch">Pitch</string>
+    <string name="voice_shape_formant">Formant</string>
+    <string name="voice_shape_speed">Speed</string>
+    <string name="voice_shape_lighter">Lighter</string>
+    <string name="voice_shape_slightly_lighter">Slightly lighter</string>
+    <string name="voice_shape_deeper">Deeper</string>
+    <string name="voice_shape_reset">Reset</string>
+    <string name="voice_shape_character">Voice shaping for this character</string>
+    <string name="voice_shape_character_follow">Uses the shaping from Voice settings</string>
+    <string name="voice_shape_character_own">Uses its own shaping</string>
+    <string name="voice_shape_preview">Preview voice</string>
+    <string name="voice_shape_preview_stop">Stop preview</string>
+    <string name="voice_shape_preview_text">Hello! This is how I will sound when I talk to you.</string>
 </resources>
