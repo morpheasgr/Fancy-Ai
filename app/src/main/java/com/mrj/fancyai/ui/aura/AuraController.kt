@@ -392,10 +392,16 @@ internal class AuraController(
     }
 
     private var imageJob: Job? = null
+    // A stopped generation still has to stop the image service and release its models; the
+    // next one waits for that instead of racing it (MOSS's large encoder takes a while).
+    private var stoppingJob: Job? = null
     internal var importJob: Job? = null
 
     fun stop() {
-        imageJob?.cancel()
+        imageJob?.let { job ->
+            job.cancel()
+            stoppingJob = job
+        }
         imageJob = null
         importJob?.cancel()
         importJob = null
@@ -498,9 +504,12 @@ internal class AuraController(
             error = null,
             seed = config.seed.toString(),
         )
+        val previous = stoppingJob
+        stoppingJob = null
         imageJob = scope.launch {
             val self = coroutineContext.job
             try {
+                previous?.join()
                 val image = AuraImages.execute(
                     app,
                     source = source,
@@ -627,9 +636,12 @@ internal class AuraController(
 
         if (state.generating || state.operation != null) return
 
+        val previous = stoppingJob
+        stoppingJob = null
         imageJob = scope.launch {
             val self = coroutineContext.job
             try {
+                previous?.join()
                 state = state.copy(generating = true, error = null)
                 operation(app.getString(R.string.aura_upscaling), 0f)
                 val upscaledTemp = AuraImages.executeUpscale(

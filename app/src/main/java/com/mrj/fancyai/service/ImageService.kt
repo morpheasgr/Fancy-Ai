@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import kotlinx.coroutines.cancel as cancelScope
 
@@ -281,8 +282,19 @@ class ImageService : Service() {
         run: suspend () -> Boolean,
     ) {
         synchronized(this) {
-            if (generation?.isActive == true) {
-                runCatching { onFailureDeliver(busyMessage) }
+            val previous = generation
+            if (previous?.isActive == true) {
+                // A client that stopped its generation may already be asking for the next one
+                // while the previous run is still winding down; wait for it instead of failing.
+                scope.launch {
+                    val finished = withTimeoutOrNull(PREVIOUS_OPERATION_WAIT_MS) { previous.join() } != null
+                    if (finished) {
+                        launchForegroundOperation(operation, notificationText, busyMessage, onFailureDeliver, onSuccessDeliver, run)
+                    } else {
+                        AppLog.write(android.util.Log.WARN, TAG, "Image operation rejected; previous one still running: $operation")
+                        runCatching { onFailureDeliver(busyMessage) }
+                    }
+                }
                 return
             }
             generation = scope.launch {
@@ -459,5 +471,6 @@ class ImageService : Service() {
     internal companion object {
         const val TAG = "ImageService"
         const val OUTPUT_DIRECTORY = "image_service"
+        const val PREVIOUS_OPERATION_WAIT_MS = 90_000L
     }
 }

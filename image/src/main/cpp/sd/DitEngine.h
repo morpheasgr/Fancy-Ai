@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-#define DIT_ENGINE_ABI_VERSION 20
+#define DIT_ENGINE_ABI_VERSION 21
 
 // Name of the single symbol the core resolves after dlopen.
 #define DIT_ENGINE_ENTRY_SYMBOL "dit_engine_get_api"
@@ -42,6 +42,9 @@ typedef enum {
   DIT_MODEL_ANIMA = 7,
   DIT_MODEL_SD15 = 8,
   DIT_MODEL_SDXL = 9,
+  // Video models, generated through generate_video().
+  DIT_MODEL_WAN = 10,
+  DIT_MODEL_MINIMAX_H3 = 11,
 } dit_model_kind;
 
 typedef struct {
@@ -76,6 +79,14 @@ typedef struct {
   int n_threads;
   bool flash_attn;
   bool vae_conv_direct;
+  // Wan 2.2 A14B low-noise expert lives in diffusion_model_path; this is the
+  // high-noise expert. NULL for single-expert models.
+  const char *high_noise_diffusion_model_path;
+  // Audio VAE for video models that generate sound (MiniMax H3). NULL when unused.
+  const char *audio_vae_path;
+  // When true and vae_path is NULL, taesd_path decodes the final output
+  // instead of only previews (Tiny video autoencoders for Wan / H3).
+  bool tae_decodes;
 } dit_ctx_params;
 
 typedef struct {
@@ -120,6 +131,41 @@ typedef struct {
   // "taylorseer", "cache-dit", "spectrum"). NULL or "disabled" disables caching.
   const char *cache_mode;
 } dit_gen_params;
+
+typedef struct {
+  const char *prompt;
+  const char *negative_prompt;
+  int width;
+  int height;
+  int steps;
+  float cfg_scale;
+  int64_t seed;
+  const char *sample_method;
+  const char *scheduler;
+  // Flow shift for flow-matching video models; 0 keeps the model default.
+  float flow_shift;
+  const dit_lora_spec *loras;
+  int lora_count;
+  // Optional start frame for image-to-video, RGB8. NULL for text-to-video.
+  const uint8_t *init_image_rgb;
+  int init_width;
+  int init_height;
+  // Optional last frame (first/last-frame interpolation), RGB8.
+  const uint8_t *end_image_rgb;
+  int end_width;
+  int end_height;
+  float strength;
+  int video_frames;
+  int fps;
+  // Wan 2.2 A14B: sigma at which sampling hands over from the high-noise to
+  // the low-noise expert; 0 keeps the engine default.
+  float moe_boundary;
+  int high_noise_steps;
+  float high_noise_cfg_scale;
+  int vae_tile_size;
+  float vae_tile_overlap;
+  const char *cache_mode;
+} dit_video_params;
 
 // Called for sampling and for long auxiliary work so callers can still cancel
 // while weights/VAE tiles are running. total_steps is the effective sampling
@@ -189,6 +235,19 @@ typedef struct {
   bool (*upscale)(const char *esrgan_path, const uint8_t *in_rgb, int in_width, int in_height,
                   uint32_t scale_factor, int tile_size, int n_threads, const char *backend,
                   uint8_t **out_rgb, int *out_width, int *out_height);
+
+  // Generates a video. *out_frames receives out_frame_count RGB8 frames of
+  // out_width x out_height stored back to back (free with free_image). When
+  // the model produced sound, *out_audio receives interleaved float samples
+  // (free with free_audio; out_audio_samples counts samples per channel),
+  // otherwise it is set to NULL.
+  bool (*generate_video)(dit_ctx *ctx, const dit_video_params *params,
+                         dit_progress_cb progress, dit_preview_cb preview,
+                         void *user_data, uint8_t **out_frames, int *out_width,
+                         int *out_height, int *out_frame_count, float **out_audio,
+                         int *out_audio_samples, int *out_audio_channels,
+                         int *out_audio_rate);
+  void (*free_audio)(float *samples);
 } dit_engine_api;
 
 // The engine's only exported symbol. Returns NULL when the engine cannot serve

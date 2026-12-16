@@ -142,8 +142,11 @@ dit_ctx *engine_create(const dit_ctx_params *params) {
   const bool is_monolithic = (params->model_path && params->model_path[0]) ||
                              params->kind == DIT_MODEL_SD15 ||
                              params->kind == DIT_MODEL_SDXL;
+  const bool tae_decodes = params->tae_decodes && params->taesd_path &&
+                           params->taesd_path[0] &&
+                           !(params->vae_path && params->vae_path[0]);
   if (!is_monolithic &&
-      (!params->diffusion_model_path || !params->vae_path ||
+      (!params->diffusion_model_path || (!params->vae_path && !tae_decodes) ||
        (!params->llm_path && !params->t5xxl_path))) {
     g_create_error = "missing model paths";
     return nullptr;
@@ -168,8 +171,12 @@ dit_ctx *engine_create(const dit_ctx_params *params) {
   sd_params.lora_apply_mode = LORA_APPLY_AUTO;
   if (params->taesd_path && params->taesd_path[0]) {
     sd_params.taesd_path = params->taesd_path;
-    sd_params.tae_preview_only = true;
+    sd_params.tae_preview_only = !tae_decodes;
   }
+  if (params->high_noise_diffusion_model_path && params->high_noise_diffusion_model_path[0])
+    sd_params.high_noise_diffusion_model_path = params->high_noise_diffusion_model_path;
+  if (params->audio_vae_path && params->audio_vae_path[0])
+    sd_params.audio_vae_path = params->audio_vae_path;
   sd_params.n_threads = params->n_threads > 0 ? params->n_threads : 4;
   setenv("SD_MMAP_FLAGS", "sequential,dontneed", 0);
   sd_params.enable_mmap = true;
@@ -417,6 +424,182 @@ bool engine_generate(dit_ctx *ctx, const dit_gen_params *params, dit_progress_cb
   return true;
 }
 
+bool engine_generate_video(dit_ctx *ctx, const dit_video_params *params,
+                           dit_progress_cb progress, dit_preview_cb preview,
+                           void *user_data, uint8_t **out_frames, int *out_width,
+                           int *out_height, int *out_frame_count, float **out_audio,
+                           int *out_audio_samples, int *out_audio_channels,
+                           int *out_audio_rate) {
+  if (!ctx || !ctx->sd || !params || !out_frames || !out_frame_count) return false;
+  ctx->last_error.clear();
+  *out_frames = nullptr;
+  *out_frame_count = 0;
+  if (out_audio) *out_audio = nullptr;
+  if (out_audio_samples) *out_audio_samples = 0;
+  if (out_audio_channels) *out_audio_channels = 0;
+  if (out_audio_rate) *out_audio_rate = 0;
+
+  std::lock_guard<std::mutex> lock(g_gen_mutex);
+
+  sd_vid_gen_params_t gen;
+  sd_vid_gen_params_init(&gen);
+  gen.prompt = params->prompt ? params->prompt : "";
+  gen.negative_prompt = params->negative_prompt ? params->negative_prompt : "";
+  gen.width = params->width;
+  gen.height = params->height;
+  gen.seed = params->seed;
+  gen.video_frames = std::max(1, params->video_frames);
+  if (params->fps > 0) gen.fps = params->fps;
+  gen.sample_params.sample_steps = std::max(1, params->steps);
+  gen.sample_params.guidance.txt_cfg = params->cfg_scale;
+  if (params->flow_shift > 0.f) gen.sample_params.flow_shift = params->flow_shift;
+  if (params->sample_method && params->sample_method[0])
+    gen.sample_params.sample_method = str_to_sample_method(params->sample_method);
+  if (params->scheduler && params->scheduler[0])
+    gen.sample_params.scheduler = str_to_scheduler(params->scheduler);
+  // The high-noise expert shares the low-noise schedule unless told otherwise.
+  gen.high_noise_sample_params.sample_method = gen.sample_params.sample_method;
+  gen.high_noise_sample_params.scheduler = gen.sample_params.scheduler;
+  gen.high_noise_sample_params.flow_shift = gen.sample_params.flow_shift;
+  gen.high_noise_sample_params.guidance.txt_cfg =
+      params->high_noise_cfg_scale > 0.f ? params->high_noise_cfg_scale : params->cfg_scale;
+  if (params->high_noise_steps > 0)
+    gen.high_noise_sample_params.sample_steps = params->high_noise_steps;
+  if (params->moe_boundary > 0.f) gen.moe_boundary = params->moe_boundary;
+
+  std::vector<sd_lora_t> sd_loras;
+  if (params->lora_count > 0 && params->loras) {
+    for (int i = 0; i < params->lora_count; ++i) {
+      if (params->loras[i].path && params->loras[i].path[0]) {
+        sd_lora_t l{};
+        l.path = params->loras[i].path;
+        l.multiplier = params->loras[i].multiplier;
+        l.is_high_noise = false;
+        sd_loras.push_back(l);
+      }
+    }
+    gen.loras = sd_loras.data();
+    gen.lora_count = static_cast<uint32_t>(sd_loras.size());
+  }
+
+  if (params->init_image_rgb && params->init_width > 0 && params->init_height > 0) {
+    gen.init_image = {static_cast<uint32_t>(params->init_width),
+                      static_cast<uint32_t>(params->init_height), 3,
+                      const_cast<uint8_t *>(params->init_image_rgb)};
+  }
+  if (params->end_image_rgb && params->end_width > 0 && params->end_height > 0) {
+    gen.end_image = {static_cast<uint32_t>(params->end_width),
+                     static_cast<uint32_t>(params->end_height), 3,
+                     const_cast<uint8_t *>(params->end_image_rgb)};
+  }
+  if (params->strength > 0.f) gen.strength = params->strength;
+
+  if (params->vae_tile_size > 0) {
+    gen.vae_tiling_params.enabled = true;
+    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;
+    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;
+    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;
+  }
+  applyCacheMode(params->cache_mode, gen.cache);
+
+  {
+    std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
+    g_active.progress = progress;
+    g_active.preview = preview;
+    g_active.user_data = user_data;
+    g_active.ctx = ctx;
+    g_active.cancelled.store(false, std::memory_order_release);
+    g_active.sampling = true;
+    g_active.sampling_steps = gen.sample_params.sample_steps;
+  }
+  sd_set_progress_callback(progress ? forward_progress : nullptr, nullptr);
+  if (preview && ctx->preview_interval > 0) {
+    sd_set_preview_callback(forward_preview,
+                            ctx->has_taesd ? PREVIEW_TAE : PREVIEW_PROJ,
+                            ctx->preview_interval,
+                            /*denoised=*/true, /*noisy=*/false, nullptr);
+  } else {
+    sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+  }
+
+  sd_image_t *frames = nullptr;
+  int frame_count = 0;
+  sd_audio_t *audio = nullptr;
+  const bool ok = generate_video(ctx->sd, &gen, &frames, &frame_count, &audio);
+
+  sd_set_progress_callback(nullptr, nullptr);
+  sd_set_preview_callback(nullptr, PREVIEW_NONE, 0, false, false, nullptr);
+  bool cancelled = false;
+  {
+    std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
+    cancelled = g_active.cancelled.load(std::memory_order_acquire);
+    g_active.progress = nullptr;
+    g_active.preview = nullptr;
+    g_active.user_data = nullptr;
+    g_active.ctx = nullptr;
+    g_active.cancelled.store(false, std::memory_order_release);
+    g_active.sampling = true;
+    g_active.sampling_steps = 0;
+  }
+  if (cancelled) sd_cancel_generation(ctx->sd, SD_CANCEL_RESET);
+
+  if (!ok || frame_count < 1 || !frames || !frames[0].data) {
+    ctx->last_error = cancelled ? "cancelled" : "generate_video failed";
+    if (frames) free_sd_images(frames, std::max(0, frame_count));
+    free_sd_audio(audio);
+    return false;
+  }
+
+  const sd_image_t &first = frames[0];
+  size_t pixel_count = 0;
+  if (!image_pixel_count(first, &pixel_count) ||
+      (first.channel != 3 && first.channel != 4) ||
+      pixel_count * 3 > std::numeric_limits<size_t>::max() / static_cast<size_t>(frame_count)) {
+    ctx->last_error = "unsupported video frame dimensions/channels";
+    free_sd_images(frames, frame_count);
+    free_sd_audio(audio);
+    return false;
+  }
+  const int frame_width = static_cast<int>(first.width);
+  const int frame_height = static_cast<int>(first.height);
+  const size_t frame_bytes = pixel_count * 3;
+  auto *rgb = static_cast<uint8_t *>(malloc(frame_bytes * static_cast<size_t>(frame_count)));
+  if (!rgb) {
+    ctx->last_error = "out of memory for video frames";
+    free_sd_images(frames, frame_count);
+    free_sd_audio(audio);
+    return false;
+  }
+  int kept = 0;
+  for (int i = 0; i < frame_count; ++i) {
+    const sd_image_t &frame = frames[i];
+    if (!frame.data || static_cast<int>(frame.width) != frame_width ||
+        static_cast<int>(frame.height) != frame_height ||
+        (frame.channel != 3 && frame.channel != 4))
+      continue;
+    image_to_rgb(frame, pixel_count, rgb + frame_bytes * static_cast<size_t>(kept));
+    ++kept;
+  }
+  free_sd_images(frames, frame_count);
+
+  *out_frames = rgb;
+  *out_frame_count = kept;
+  if (out_width) *out_width = frame_width;
+  if (out_height) *out_height = frame_height;
+
+  if (audio && audio->data && audio->sample_count > 0 && audio->channels > 0 && out_audio) {
+    *out_audio = audio->data;
+    audio->data = nullptr;
+    if (out_audio_samples) *out_audio_samples = static_cast<int>(audio->sample_count);
+    if (out_audio_channels) *out_audio_channels = static_cast<int>(audio->channels);
+    if (out_audio_rate) *out_audio_rate = static_cast<int>(audio->sample_rate);
+  }
+  free_sd_audio(audio);
+  return kept > 0;
+}
+
+void engine_free_audio(float *samples) { free(samples); }
+
 void engine_cancel(dit_ctx *ctx) {
   std::lock_guard<std::mutex> cancel_lock(g_cancel_mutex);
   g_active.cancelled.store(true, std::memory_order_release);
@@ -554,6 +737,8 @@ const dit_engine_api g_api = {
     engine_imatrix_begin,
     engine_imatrix_end,
     engine_upscale,
+    engine_generate_video,
+    engine_free_audio,
 };
 
 }  // namespace

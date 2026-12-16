@@ -190,6 +190,9 @@ struct ProgressBridgeContext {
     int expectedTotalSteps;
     jobject previewCallback;
     jmethodID onPreviewMethod;
+    // Video models run more than one sampling pass (e.g. Wan 2.2 A14B experts),
+    // each reporting its own step total.
+    bool acceptAnyTotal = false;
 };
 
 bool progressBridge(int step, int totalSteps, float /* stepSeconds */, void* userData) {
@@ -200,7 +203,7 @@ bool progressBridge(int step, int totalSteps, float /* stepSeconds */, void* use
     if (!ctx || !ctx->callback || !ctx->onProgressMethod) {
         return true;
     }
-    if (totalSteps > 0 && totalSteps != ctx->expectedTotalSteps) {
+    if (totalSteps > 0 && !ctx->acceptAnyTotal && totalSteps != ctx->expectedTotalSteps) {
         return !gCancelled.load();
     }
 
@@ -470,6 +473,22 @@ void ensureDspSkeletons(JNIEnv* env, jobject application, const std::string& dsp
         }
         AAsset_close(asset);
     }
+}
+
+}  // namespace
+
+namespace {
+
+bool writeAll(FILE* file, const void* data, size_t bytes) {
+    return bytes == 0 || fwrite(data, 1, bytes, file) == bytes;
+}
+
+std::string jstringOrEmpty(JNIEnv* env, jstring value) {
+    if (!value) return {};
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    std::string out = chars ? chars : "";
+    if (chars) env->ReleaseStringUTFChars(value, chars);
+    return out;
 }
 
 }  // namespace
@@ -857,6 +876,68 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         }
     }
 
+    // Video models keep every component in one folder (their own download, or a linked
+    // Nightmare-style folder): dit.gguf [+ dit_high.gguf], the text encoder, and either a
+    // full VAE or a tiny video autoencoder that decodes instead of it.
+    const bool isVideo = (modelKind == DIT_MODEL_WAN || modelKind == DIT_MODEL_MINIMAX_H3);
+    std::string highNoisePath;
+    std::string taePath;
+    std::string audioVaePath;
+    if (isVideo) {
+        const std::string videoDir = linkDir.empty() ? modelDir : linkDir;
+        auto firstExisting = [](std::initializer_list<std::string> candidates) -> std::string {
+            for (const auto& candidate : candidates) {
+                if (!candidate.empty() && access(candidate.c_str(), F_OK) == 0) return candidate;
+            }
+            return {};
+        };
+        auto findByKeyword = [&videoDir](const char* keyword) -> std::string {
+            DIR* dir = opendir(videoDir.c_str());
+            if (!dir) return {};
+            std::string found;
+            while (struct dirent* entry = readdir(dir)) {
+                std::string name(entry->d_name);
+                std::string lower = name;
+                std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+                if (hasWeightExtension(name) && lower.find(keyword) != std::string::npos) {
+                    found = videoDir + "/" + name;
+                    break;
+                }
+            }
+            closedir(dir);
+            return found;
+        };
+        diffModelPath = firstExisting({videoDir + "/dit.gguf", videoDir + "/dit.safetensors",
+                                       videoDir + "/dit_low.gguf"});
+        highNoisePath = firstExisting({videoDir + "/dit_high.gguf", videoDir + "/dit_high.safetensors"});
+        vaePath = firstExisting({videoDir + "/vae.safetensors", videoDir + "/vae.gguf",
+                                 findByKeyword("wan2.2_vae"), findByKeyword("wan_2.1_vae")});
+        taePath = firstExisting({videoDir + "/tae.safetensors", findByKeyword("taew")});
+        if (modelKind == DIT_MODEL_WAN) {
+            llmPath.clear();
+            t5Path = firstExisting({videoDir + "/umt5.gguf", videoDir + "/umt5.safetensors",
+                                    findByKeyword("umt5"), videoDir + "/t5.gguf"});
+        } else {
+            t5Path.clear();
+            llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder});
+            audioVaePath = firstExisting({videoDir + "/audio_vae.safetensors", videoDir + "/audio_vae.gguf"});
+        }
+        clipPath.clear();
+        // A full VAE decodes when present; the tiny autoencoder then only drives previews.
+        if (vaePath.empty() && taePath.empty()) {
+            gLastError = "Video VAE not found in " + videoDir + " (expected vae.safetensors or tae.safetensors)";
+            LOGE("%s", gLastError.c_str());
+            unloadEngineLocked();
+            return JNI_FALSE;
+        }
+        if (modelKind == DIT_MODEL_WAN && t5Path.empty()) {
+            gLastError = "UMT5 text encoder not found in " + videoDir + " (expected umt5.gguf)";
+            LOGE("%s", gLastError.c_str());
+            unloadEngineLocked();
+            return JNI_FALSE;
+        }
+    }
+
     if (diffModelPath.empty() || access(diffModelPath.c_str(), F_OK) != 0) {
         LOGE("DiT diffusion model not found in %s", modelDir.c_str());
         gLastError = "DiT diffusion model not found in " + modelDir;
@@ -864,7 +945,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         return JNI_FALSE;
     }
     const bool isMonolithic = (modelKind == DIT_MODEL_SD15 || modelKind == DIT_MODEL_SDXL);
-    const bool fluxNoLlm = (modelKind == DIT_MODEL_FLUX1);
+    const bool fluxNoLlm = (modelKind == DIT_MODEL_FLUX1 || modelKind == DIT_MODEL_WAN);
     if (!isMonolithic && (llmPath.empty() || access(llmPath.c_str(), F_OK) != 0)) {
         if (!fluxNoLlm) {
             LOGE("DiT text encoder not found (checked %s and %s)", modelDir.c_str(), sharedDir.c_str());
@@ -880,7 +961,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         unloadEngineLocked();
         return JNI_FALSE;
     }
-    if (!isMonolithic && (vaePath.empty() || access(vaePath.c_str(), F_OK) != 0)) {
+    if (!isMonolithic && !isVideo && (vaePath.empty() || access(vaePath.c_str(), F_OK) != 0)) {
         LOGE("DiT VAE not found (checked %s and %s)", modelDir.c_str(), sharedDir.c_str());
         gLastError = "DiT VAE not found in " + modelDir;
         unloadEngineLocked();
@@ -888,7 +969,11 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     }
 
     std::string visionPath;
-    if (!isMonolithic) {
+    if (modelKind == DIT_MODEL_MINIMAX_H3) {
+        const std::string videoDir = linkDir.empty() ? modelDir : linkDir;
+        const std::string ownVision = videoDir + "/llm_vision.gguf";
+        if (access(ownVision.c_str(), F_OK) == 0) visionPath = ownVision;
+    } else if (!isMonolithic && !isVideo) {
         const std::vector<std::string> visionCandidates = {
             inLinkDir("llm_vision.gguf"),
             findVisionModel(linkDir),
@@ -926,7 +1011,14 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     params.clip_l_path = clipPath.empty() ? nullptr : clipPath.c_str();
     params.clip_g_path = nullptr;
     params.vae_path = vaePath.empty() ? nullptr : vaePath.c_str();
-    params.taesd_path = nullptr;
+    params.taesd_path = taePath.empty() ? nullptr : taePath.c_str();
+    params.tae_decodes = isVideo && vaePath.empty() && !taePath.empty();
+    params.high_noise_diffusion_model_path = highNoisePath.empty() ? nullptr : highNoisePath.c_str();
+    params.audio_vae_path = audioVaePath.empty() ? nullptr : audioVaePath.c_str();
+    if (isVideo) {
+        LOGI("Video components: high=%s tae=%s (decodes=%d) audio_vae=%s", highNoisePath.c_str(),
+             taePath.c_str(), params.tae_decodes ? 1 : 0, audioVaePath.c_str());
+    }
     std::string selectedDevice = backendSpec;
     const auto assignment = selectedDevice.find('=');
     if (assignment != std::string::npos) {
@@ -1297,6 +1389,243 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
     }
 
     return JNI_TRUE;
+}
+
+// Generates a video with the loaded video model. Frames are written back to back as raw
+// RGB8 to framesPath; sound, when the model makes any, as interleaved float32 to audioPath.
+// Returns {width, height, frameCount, audioSamplesPerChannel, audioChannels, audioRate},
+// or null on failure (see nativeLastError).
+JNIEXPORT jintArray JNICALL
+Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerateVideo(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring promptStr,
+    jstring negativePromptStr,
+    jint width,
+    jint height,
+    jint frames,
+    jint fps,
+    jint steps,
+    jfloat cfgScale,
+    jfloat flowShift,
+    jlong seed,
+    jobject startBitmap,
+    jobject endBitmap,
+    jstring samplerStr,
+    jstring schedulerStr,
+    jstring cacheModeStr,
+    jobjectArray loraPaths,
+    jfloatArray loraStrengths,
+    jstring framesPathStr,
+    jstring audioPathStr,
+    jobject progressCallback,
+    jobject previewCallback) {
+    std::lock_guard<std::mutex> lock(gEngineMutex);
+    gCancelled.store(false);
+    {
+        std::lock_guard<std::mutex> logLock(gEngineDiagnosticLogMutex);
+        gEngineDiagnosticLog.clear();
+    }
+    if (!gDitCtx || !gEngineApi) {
+        gLastError = "Video generation called without a loaded model";
+        return nullptr;
+    }
+    if (gModelKind != DIT_MODEL_WAN && gModelKind != DIT_MODEL_MINIMAX_H3) {
+        gLastError = "The loaded model is not a video model";
+        return nullptr;
+    }
+    if (!gEngineApi->generate_video) {
+        gLastError = "This engine build cannot generate video";
+        return nullptr;
+    }
+
+    const std::string prompt = jstringOrEmpty(env, promptStr);
+    const std::string negativePrompt = jstringOrEmpty(env, negativePromptStr);
+    const std::string sampler = jstringOrEmpty(env, samplerStr);
+    const std::string scheduler = jstringOrEmpty(env, schedulerStr);
+    const std::string cacheMode = jstringOrEmpty(env, cacheModeStr);
+    const std::string framesPath = jstringOrEmpty(env, framesPathStr);
+    const std::string audioPath = jstringOrEmpty(env, audioPathStr);
+    if (framesPath.empty()) {
+        gLastError = "No output path for video frames";
+        return nullptr;
+    }
+
+    std::vector<uint8_t> startRgb;
+    int startW = 0;
+    int startH = 0;
+    if (startBitmap) copyBitmapToRgb(env, startBitmap, startRgb, startW, startH);
+    std::vector<uint8_t> endRgb;
+    int endW = 0;
+    int endH = 0;
+    if (endBitmap) copyBitmapToRgb(env, endBitmap, endRgb, endW, endH);
+
+    dit_video_params params{};
+    params.prompt = prompt.c_str();
+    params.negative_prompt = negativePrompt.c_str();
+    params.width = width;
+    params.height = height;
+    params.steps = steps;
+    params.cfg_scale = cfgScale;
+    params.seed = seed;
+    const char* samplerName = ditSamplerName(sampler);
+    params.sample_method = samplerName ? samplerName : (sampler.empty() ? nullptr : sampler.c_str());
+    const char* schedulerName = ditSchedulerName(scheduler);
+    params.scheduler = schedulerName ? schedulerName : (scheduler.empty() ? nullptr : scheduler.c_str());
+    params.flow_shift = flowShift;
+    params.video_frames = frames;
+    params.fps = fps;
+    params.cache_mode = cacheMode.empty() ? nullptr : cacheMode.c_str();
+    if (!startRgb.empty()) {
+        params.init_image_rgb = startRgb.data();
+        params.init_width = startW;
+        params.init_height = startH;
+    }
+    if (!endRgb.empty()) {
+        params.end_image_rgb = endRgb.data();
+        params.end_width = endW;
+        params.end_height = endH;
+    }
+    // Video VAEs decode every frame at once; tile anything above ~480p.
+    if (static_cast<long long>(width) * height > 480LL * 832LL) {
+        params.vae_tile_size = 64;
+        params.vae_tile_overlap = 0.125f;
+    }
+
+    std::vector<std::string> loraPathStrs;
+    std::vector<dit_lora_spec> loraSpecs;
+    if (loraPaths) {
+        const jsize count = env->GetArrayLength(loraPaths);
+        jfloat* strengths = loraStrengths ? env->GetFloatArrayElements(loraStrengths, nullptr) : nullptr;
+        const jsize strengthCount = loraStrengths ? env->GetArrayLength(loraStrengths) : 0;
+        loraPathStrs.reserve(count);
+        for (jsize i = 0; i < count; ++i) {
+            auto loraStr = reinterpret_cast<jstring>(env->GetObjectArrayElement(loraPaths, i));
+            std::string path = jstringOrEmpty(env, loraStr);
+            if (loraStr) env->DeleteLocalRef(loraStr);
+            if (path.empty()) continue;
+            loraPathStrs.push_back(std::move(path));
+            loraSpecs.push_back({loraPathStrs.back().c_str(),
+                                 (strengths && i < strengthCount) ? strengths[i] : 1.0f});
+        }
+        if (strengths) env->ReleaseFloatArrayElements(loraStrengths, strengths, JNI_ABORT);
+    }
+    if (!loraSpecs.empty()) {
+        params.loras = loraSpecs.data();
+        params.lora_count = static_cast<int>(loraSpecs.size());
+    }
+
+    ProgressBridgeContext progressContext{env, progressCallback, nullptr, steps, previewCallback, nullptr};
+    progressContext.acceptAnyTotal = true;
+    if (progressCallback) {
+        jclass cbClass = env->GetObjectClass(progressCallback);
+        if (cbClass) {
+            progressContext.onProgressMethod = env->GetMethodID(cbClass, "onProgress", "(I)V");
+            env->DeleteLocalRef(cbClass);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+    }
+    if (previewCallback) {
+        jclass cbClass = env->GetObjectClass(previewCallback);
+        if (cbClass) {
+            progressContext.onPreviewMethod = env->GetMethodID(cbClass, "onPreview", "(Landroid/graphics/Bitmap;)V");
+            env->DeleteLocalRef(cbClass);
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+    }
+    const bool previewsEnabled = previewCallback && progressContext.onPreviewMethod;
+    gEngineApi->set_preview_interval(gDitCtx, previewsEnabled ? 1 : 0);
+
+    {
+        std::lock_guard<std::mutex> cancelLock(gCancelMutex);
+        gActiveEngineApi = gEngineApi;
+        gActiveDitCtx = gDitCtx;
+        if (gCancelled.load() && gEngineApi->cancel) gEngineApi->cancel(gDitCtx);
+    }
+
+    uint8_t* outFrames = nullptr;
+    int outWidth = 0;
+    int outHeight = 0;
+    int outFrameCount = 0;
+    float* outAudio = nullptr;
+    int audioSamples = 0;
+    int audioChannels = 0;
+    int audioRate = 0;
+    const bool ok = gEngineApi->generate_video(
+        gDitCtx, &params, &progressBridge, previewsEnabled ? &previewBridge : nullptr,
+        &progressContext, &outFrames, &outWidth, &outHeight, &outFrameCount,
+        &outAudio, &audioSamples, &audioChannels, &audioRate);
+
+    {
+        std::lock_guard<std::mutex> cancelLock(gCancelMutex);
+        gActiveEngineApi = nullptr;
+        gActiveDitCtx = nullptr;
+    }
+
+    auto releaseOutputs = [&]() {
+        if (outFrames) gEngineApi->free_image(outFrames);
+        if (outAudio && gEngineApi->free_audio) gEngineApi->free_audio(outAudio);
+        outFrames = nullptr;
+        outAudio = nullptr;
+    };
+
+    if (!ok || !outFrames || outFrameCount < 1 || outWidth <= 0 || outHeight <= 0) {
+        const char* err = gEngineApi->last_error(gDitCtx);
+        std::string detail = err && err[0] ? err : (gCancelled.load() ? "cancelled" : "unknown");
+        std::string engineLog;
+        {
+            std::lock_guard<std::mutex> logLock(gEngineDiagnosticLogMutex);
+            engineLog = gEngineDiagnosticLog;
+        }
+        if (!engineLog.empty()) {
+            detail += " | engine: ";
+            detail += engineLog;
+        }
+        LOGE("Video generation failed: %s", detail.c_str());
+        gLastError = "Video generation failed: " + detail;
+        releaseOutputs();
+        return nullptr;
+    }
+
+    const size_t frameBytes = static_cast<size_t>(outWidth) * static_cast<size_t>(outHeight) * 3;
+    FILE* framesFile = fopen(framesPath.c_str(), "wb");
+    const bool framesWritten = framesFile &&
+        writeAll(framesFile, outFrames, frameBytes * static_cast<size_t>(outFrameCount));
+    if (framesFile && fclose(framesFile) != 0) {
+        gLastError = "Could not finish writing video frames";
+        releaseOutputs();
+        return nullptr;
+    }
+    if (!framesWritten) {
+        gLastError = "Could not write video frames to " + framesPath;
+        releaseOutputs();
+        return nullptr;
+    }
+
+    if (outAudio && audioSamples > 0 && audioChannels > 0 && !audioPath.empty()) {
+        FILE* audioFile = fopen(audioPath.c_str(), "wb");
+        const bool audioWritten = audioFile &&
+            writeAll(audioFile, outAudio,
+                     static_cast<size_t>(audioSamples) * static_cast<size_t>(audioChannels) * sizeof(float));
+        const bool audioClosed = !audioFile || fclose(audioFile) == 0;
+        if (!audioWritten || !audioClosed) {
+            LOGE("Could not write generated audio to %s; keeping the silent video", audioPath.c_str());
+            audioSamples = 0;
+            audioChannels = 0;
+            audioRate = 0;
+        }
+    } else {
+        audioSamples = 0;
+        audioChannels = 0;
+        audioRate = 0;
+    }
+    releaseOutputs();
+
+    const jint result[6] = {outWidth, outHeight, outFrameCount, audioSamples, audioChannels, audioRate};
+    jintArray array = env->NewIntArray(6);
+    if (!array) return nullptr;
+    env->SetIntArrayRegion(array, 0, 6, result);
+    return array;
 }
 
 JNIEXPORT jboolean JNICALL
