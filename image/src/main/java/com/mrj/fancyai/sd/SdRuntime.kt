@@ -21,6 +21,9 @@ const val DIT_MODEL_WAN = 10
 const val DIT_MODEL_MINIMAX_H3 = 11
 const val DIT_MODEL_LINGBOT = 12
 const val DIT_MODEL_HUNYUAN_VIDEO = 13
+
+internal val DIT_VIDEO_KINDS = setOf(DIT_MODEL_WAN, DIT_MODEL_MINIMAX_H3, DIT_MODEL_LINGBOT, DIT_MODEL_HUNYUAN_VIDEO)
+internal const val DIT_VIDEO_NHVX = "4"
 private const val ANIMA_OPFUSION_MASK = "246"
 
 fun interface NativeImageProgress {
@@ -465,6 +468,16 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
             android.system.Os.setenv("DIT_LOW_RAM", "0", true)
         }
         android.system.Os.setenv("GGML_HEXAGON_POWER", power.ordinal.toString(), true)
+        // Video runs 4 NPU vector threads. Each thread takes its own slice of the NPU's fast memory (VTCM),
+        // and with 6 the video models' attention ran out of it (VTCM-TOO-SMALL) on 8 Elite phones.
+        // ggml-hexagon reads this once per process, at its first load.
+        val hvxThreads = HexagonFusionFallback.hvxThreadsFor(ctx, kind)
+            ?: DIT_VIDEO_NHVX.takeIf { kind in DIT_VIDEO_KINDS }
+        if (hvxThreads != null) {
+            android.system.Os.setenv("GGML_HEXAGON_NHVX", hvxThreads, true)
+        } else {
+            android.system.Os.unsetenv("GGML_HEXAGON_NHVX")
+        }
         HexagonFusionFallback.markLoading(ctx, kind)
         when {
             // A model type that ran out of NPU fast memory (VTCM) on this phone runs unfused.

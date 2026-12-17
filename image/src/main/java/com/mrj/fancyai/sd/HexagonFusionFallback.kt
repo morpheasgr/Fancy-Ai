@@ -4,38 +4,50 @@ import android.content.Context
 import java.io.File
 
 /**
- * Remembers, per DiT model type, that the NPU refused a fused operation for want of VTCM
- * (its fast on-chip memory). ggml-hexagon fuses ops whose working set fits the budget it
- * computes, but some DSP kernels still refuse on a chip with less VTCM than they expect
- * ("VTCM-TOO-SMALL", then abort). Unfused, the same graph runs as separate ops: the same
- * result, somewhat slower. Only the model type that failed is affected.
+ * Remembers, per DiT model type, that the NPU refused an op for want of VTCM (its fast on-chip
+ * memory): "VTCM-TOO-SMALL", then abort. Each crash steps that model type one level down:
+ *  1. op fusion off (fused kernels need bigger working sets);
+ *  2. also only 2 NPU vector threads (each thread takes its own slice of VTCM).
+ * Both compute the same result, somewhat slower. Only the model type that failed is affected.
  */
 object HexagonFusionFallback {
     private const val LOADING = "dit_loading_kind.txt"
-    private const val DISABLED = "dit_no_fusion_kinds.txt"
+    // v2: video now starts at 4 vector threads, so earlier "fusion off" entries start over.
+    private const val LEVELS = "dit_vtcm_fallback_v2.txt"
+    private const val MAX_LEVEL = 2
 
     /** Called by the image process before a DiT model loads, so a crash can be attributed. */
     fun markLoading(context: Context, kind: Int) {
         runCatching { File(context.filesDir, LOADING).writeText(kind.toString()) }
     }
 
-    fun disabledFor(context: Context, kind: Int): Boolean =
-        kinds(context).contains(kind)
+    fun disabledFor(context: Context, kind: Int): Boolean = levelFor(context, kind) >= 1
 
-    /** Records the model type that was loading; true when this is new. */
+    /** A vector-thread cap for this model type after repeated VTCM failures, or null. */
+    fun hvxThreadsFor(context: Context, kind: Int): String? = if (levelFor(context, kind) >= 2) "2" else null
+
+    fun levelFor(context: Context, kind: Int): Int = levels(context)[kind] ?: 0
+
+    /** Steps the model type that was loading one level down; true when something changed. */
     fun learn(context: Context): Boolean {
         val kind = runCatching { File(context.filesDir, LOADING).readText().trim().toInt() }.getOrNull() ?: return false
-        val known = kinds(context)
-        if (kind in known) return false
+        val known = levels(context)
+        val level = known[kind] ?: 0
+        if (level >= MAX_LEVEL) return false
+        val next = known + (kind to level + 1)
         return runCatching {
-            File(context.filesDir, DISABLED).writeText((known + kind).joinToString("\n"))
+            File(context.filesDir, LEVELS).writeText(next.entries.joinToString("\n") { "${it.key} ${it.value}" })
             true
         }.getOrDefault(false)
     }
 
-    private fun kinds(context: Context): Set<Int> =
+    private fun levels(context: Context): Map<Int, Int> =
         runCatching {
-            File(context.filesDir, DISABLED).takeIf(File::isFile)?.readLines()
-                ?.mapNotNull { it.trim().toIntOrNull() }?.toSet()
+            File(context.filesDir, LEVELS).takeIf(File::isFile)?.readLines()?.mapNotNull { line ->
+                val parts = line.trim().split(' ')
+                val kind = parts.getOrNull(0)?.toIntOrNull() ?: return@mapNotNull null
+                val level = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                kind to level
+            }?.toMap()
         }.getOrNull().orEmpty()
 }

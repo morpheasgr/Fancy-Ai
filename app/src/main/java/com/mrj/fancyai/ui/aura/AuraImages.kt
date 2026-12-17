@@ -332,7 +332,7 @@ internal object AuraImages {
                                         if (lines.any { it.contains("VTCM-TOO-SMALL") } &&
                                             com.mrj.fancyai.sd.HexagonFusionFallback.learn(app)
                                         ) {
-                                            AppLog.write(Log.WARN, AURA_TAG, "NPU ran out of VTCM; this model type now runs with op fusion off")
+                                            AppLog.write(Log.WARN, AURA_TAG, "NPU ran out of VTCM; this model type now runs a step lighter (fusion off, then 2 vector threads)")
                                         }
                                     }
                                 }
