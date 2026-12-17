@@ -158,3 +158,6 @@ skills-lock.json
 !/tools/llama_tts/
 /tools/llama_tts/*
 !/tools/llama_tts/fetch-source.sh
+!/tools/qnn_runtime/
+/tools/qnn_runtime/*
+!/tools/qnn_runtime/fetch-runtime.py

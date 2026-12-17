@@ -544,6 +544,11 @@ internal class AuraController(
                 throw cancelled
             } catch (failure: Exception) {
                 AppLog.write(Log.ERROR, AURA_TAG, "Image operation failed", failure)
+                // Name the engine's own reason under the generic message, so a failure can be told apart.
+                val detail = generateSequence<Throwable>(failure) { it.cause }
+                    .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
+                    .lastOrNull()
+                    ?.takeIf { failure !is AuraNetworkException }
                 state = state.copy(
                     progress = 0,
                     error = app.getString(
@@ -552,7 +557,7 @@ internal class AuraController(
                             (failure as? AuraNetworkException)?.messageResource
                                 ?: R.string.aura_generation_failed,
                         ),
-                    ),
+                    ) + (detail?.let { "\n$it" } ?: ""),
                 )
             } finally {
                 if (imageJob === self || !state.generating) {

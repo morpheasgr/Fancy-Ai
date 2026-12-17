@@ -422,6 +422,18 @@ class ImageService : Service() {
                     }.getOrElse { " memorySnapshotFailed=${it.javaClass.name}:${it.message}" }
                     val reason = failure.message ?: failure.javaClass.simpleName
                     AppLog.write(android.util.Log.ERROR, TAG, "Image $operation failed: $reason$mem", failure)
+                    // The engines report the exact cause natively (QNN, MNN, stable-diffusion.cpp);
+                    // copy this process's recent native warnings into the app log.
+                    runCatching {
+                        val logcat = ProcessBuilder(
+                            "logcat", "-d", "-t", "300", "--pid=${android.os.Process.myPid()}", "*:W",
+                        ).redirectErrorStream(true).start()
+                        val lines = logcat.inputStream.bufferedReader().readLines().takeLast(120)
+                        logcat.waitFor()
+                        if (lines.isNotEmpty()) {
+                            AppLog.write(android.util.Log.ERROR, TAG, "Native log before the failure:\n" + lines.joinToString("\n"))
+                        }
+                    }
                     error = reason
                 } finally {
                     if (wakeLock.isHeld) runCatching { wakeLock.release() }
