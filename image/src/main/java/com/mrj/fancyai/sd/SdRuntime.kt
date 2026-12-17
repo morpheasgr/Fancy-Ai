@@ -552,6 +552,7 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         loraPaths: List<String> = emptyList(),
         loraStrengths: FloatArray = FloatArray(0),
     ): VideoFrames {
+        HexagonFusionFallback.markGenerating(ctx, loraPaths.isNotEmpty())
         val result = DitDiffusion.nativeGenerateVideo(
             prompt = prompt,
             negativePrompt = negative,
@@ -613,6 +614,7 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         loraPaths: List<String>,
         loraStrengths: FloatArray,
     ): Bitmap = createBitmap(width, height).also { output ->
+        HexagonFusionFallback.markGenerating(ctx, loraPaths.isNotEmpty())
         val resolvedCacheMode = DitCacheMode.fromName(ditCacheMode).wireName
         if (!DitDiffusion.nativeGenerate(
                 prompt = prompt,

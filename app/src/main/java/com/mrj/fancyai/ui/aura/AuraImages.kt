@@ -329,10 +329,14 @@ internal object AuraImages {
                                         if (lines.isNotEmpty()) {
                                             AppLog.write(Log.ERROR, AURA_TAG, "Image process log before it ended:\n" + lines.joinToString("\n"))
                                         }
-                                        if (lines.any { it.contains("VTCM-TOO-SMALL") } &&
-                                            com.mrj.fancyai.sd.HexagonFusionFallback.learn(app)
-                                        ) {
-                                            AppLog.write(Log.WARN, AURA_TAG, "NPU ran out of VTCM; this model type now runs a step lighter (fusion off, then 2 vector threads)")
+                                        if (lines.any { it.contains("VTCM-TOO-SMALL") }) {
+                                            val fallback = com.mrj.fancyai.sd.HexagonFusionFallback
+                                            when {
+                                                fallback.lastRunHadLoras(app) ->
+                                                    AppLog.write(Log.WARN, AURA_TAG, "NPU ran out of VTCM with LoRAs on; settings unchanged")
+                                                fallback.learn(app) ->
+                                                    AppLog.write(Log.WARN, AURA_TAG, "NPU ran out of VTCM; this model type now runs a step lighter (fusion off, then 2 vector threads)")
+                                            }
                                         }
                                     }
                                 }

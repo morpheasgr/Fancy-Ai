@@ -12,14 +12,24 @@ import java.io.File
  */
 object HexagonFusionFallback {
     private const val LOADING = "dit_loading_kind.txt"
-    // v2: video now starts at 4 vector threads, so earlier "fusion off" entries start over.
-    private const val LEVELS = "dit_vtcm_fallback_v2.txt"
+    private const val LORAS = "dit_generating_loras.txt"
+    // v3: crashes with LoRAs on no longer step a model type down, so earlier entries start over.
+    private const val LEVELS = "dit_vtcm_fallback_v3.txt"
     private const val MAX_LEVEL = 2
 
     /** Called by the image process before a DiT model loads, so a crash can be attributed. */
     fun markLoading(context: Context, kind: Int) {
         runCatching { File(context.filesDir, LOADING).writeText(kind.toString()) }
     }
+
+    /** Called before each generation: whether it runs LoRAs, so a crash can be attributed to them. */
+    fun markGenerating(context: Context, withLoras: Boolean) {
+        runCatching { File(context.filesDir, LORAS).writeText(if (withLoras) "1" else "0") }
+    }
+
+    /** Whether the generation that was running last had LoRAs on. */
+    fun lastRunHadLoras(context: Context): Boolean =
+        runCatching { File(context.filesDir, LORAS).readText().trim() == "1" }.getOrDefault(false)
 
     fun disabledFor(context: Context, kind: Int): Boolean = levelFor(context, kind) >= 1
 
@@ -28,8 +38,13 @@ object HexagonFusionFallback {
 
     fun levelFor(context: Context, kind: Int): Int = levels(context)[kind] ?: 0
 
-    /** Steps the model type that was loading one level down; true when something changed. */
+    /**
+     * Steps the model type that was loading one level down; true when something changed. A crash with
+     * LoRAs on is left alone: the LoRA ops are what ran short, and slowing the model down without them
+     * would not help.
+     */
     fun learn(context: Context): Boolean {
+        if (lastRunHadLoras(context)) return false
         val kind = runCatching { File(context.filesDir, LOADING).readText().trim().toInt() }.getOrNull() ?: return false
         val known = levels(context)
         val level = known[kind] ?: 0

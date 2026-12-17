@@ -20,14 +20,17 @@ pinned() { sed -n "s/^$1=//p" "$VERSION_FILE" | tr -d '\r'; }
 
 # Fancy AI's own changes to stable-diffusion.cpp, applied in name order on top of the pin.
 apply_patches() {
-    local patch
+    # *.ggml.patch files change the ggml submodule and apply inside it.
+    local patch dir
     for patch in "${SCRIPT_DIR}"/patches/*.patch; do
         [[ -e "$patch" ]] || continue
-        if git -C "$SDCPP_DIR" apply --reverse --check "$patch" 2>/dev/null; then
+        dir="$SDCPP_DIR"
+        [[ "$patch" == *.ggml.patch ]] && dir="${SDCPP_DIR}/ggml"
+        if git -C "$dir" apply --reverse --check "$patch" 2>/dev/null; then
             echo "Already applied: $(basename "$patch")"
         else
             echo "Applying $(basename "$patch")"
-            git -C "$SDCPP_DIR" apply "$patch"
+            git -C "$dir" apply "$patch"
         fi
     done
 }
