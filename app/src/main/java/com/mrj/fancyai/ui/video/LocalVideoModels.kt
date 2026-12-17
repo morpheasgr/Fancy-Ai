@@ -103,11 +103,11 @@ internal data class LocalVideoModel(
 
     val sizes: List<String>
         get() = when {
-            family == LocalVideoFamily.MINIMAX_H3 -> listOf("1152x640", "640x1152", "832x448", "448x832", "768x768")
+            family == LocalVideoFamily.MINIMAX_H3 -> listOf("1152x640", "640x1152", "1024x576", "576x1024", "832x448", "448x832", "768x768")
             family == LocalVideoFamily.HUNYUAN -> listOf("848x480", "480x848", "624x624")
-            family == LocalVideoFamily.LINGBOT -> listOf("832x480", "480x832", "640x640")
-            isA14b -> listOf("832x480", "480x832", "640x640")
-            else -> listOf("832x480", "480x832", "704x704", "1280x704", "704x1280")
+            family == LocalVideoFamily.LINGBOT -> listOf("832x480", "480x832", "1024x576", "576x1024", "640x640")
+            isA14b -> listOf("832x480", "480x832", "1024x576", "576x1024", "640x640")
+            else -> listOf("832x480", "480x832", "1024x576", "576x1024", "704x704", "1280x704", "704x1280")
         }
 
     /** Frame count for [seconds] on the model's frame grid (Wan 4k+1, H3 17k+5). */
