@@ -511,6 +511,9 @@
     <string name="aura_catalog_sdxl">SDXL</string>
     <string name="aura_catalog_cpu">CPU</string>
     <string name="aura_catalog_dit">DiT</string>
+    <string name="aura_catalog_mrj">Mr. J</string>
+    <string name="aura_catalog_mrj_note">Mr. J\'s models (Fancy AI\'s author), read live from his Hugging Face account.</string>
+    <string name="aura_catalog_refresh">Refresh</string>
     <string name="browse_button">Search CivitAI and Hugging Face</string>
     <string name="browse_title">Download from CivitAI / Hugging Face</string>
     <string name="browse_back">Back</string>
@@ -526,7 +529,7 @@
     <string name="browse_components_note">The model runs on the DiT engine and needs its family\'s components row on the Models page (encoder and VAE, once). Q4_0 GGUF files are the fastest on the NPU.</string>
     <string name="browse_civitai_key_note">Many CivitAI downloads need your API key: add it in Settings → General.</string>
     <string name="browse_hf_token_note">Gated Hugging Face repos need your access token: add it in Settings → General.</string>
-    <string name="aura_catalog_dit_note">Ready-to-use Q4_0 models for the DiT engine (MOSS, Krea 2, Klein, Z-Image, Anima, FLUX.1). Each family also needs its components row below (encoder and VAE, once). The MOSS SFT and Base few-step LoRAs come with them and are applied automatically.</string>
+    <string name="aura_catalog_dit_note">Q4_0 models for the DiT engine: MOSS, Z-Image, NitroFusion 2, FLUX.2 Klein, FLUX.3 Klein and FLUX.1. Each family also needs its components row below (encoder and VAE, once). The MOSS SFT and Base few-step LoRAs come with them and are applied automatically.</string>
     <string name="aura_catalog_download">Download</string>
     <string name="aura_catalog_installed">Installed</string>
     <string name="aura_catalog_downloading">Downloading %1$s</string>

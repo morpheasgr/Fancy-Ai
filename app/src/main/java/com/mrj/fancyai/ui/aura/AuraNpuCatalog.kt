@@ -19,6 +19,9 @@ import java.io.File
  */
 internal enum class NpuCatalogKind { SD15, SDXL, CPU, DIT }
 
+/** The catalog dialog's tabs: Mr. J's tab mixes kinds, read live from his account ([MrjCatalog]). */
+internal enum class CatalogTab { DIT, MRJ, SD15, SDXL, CPU }
+
 /**
  * A catalog package. SD packages are one zip ([url]). DiT models ([NpuCatalogKind.DIT]) are a
  * diffusion model file ([url], saved as [ditFileName]) plus an optional LoRA the model is made
@@ -33,6 +36,8 @@ internal data class NpuCatalogEntry(
     val ownLora: DitBaseFile? = null,
     val family: AuraImportFamily? = null,
     val defaultSteps: Int? = null,
+    /** A warning shown under the entry (for example a QNN build newer than Fancy's runtime). */
+    val note: String? = null,
 ) {
     val folderName: String
         get() = SdModel.sanitize(
@@ -95,8 +100,25 @@ private val DIT_CATALOG: List<NpuCatalogEntry> by lazy {
     ),
     // SFT with the 8-step LoRA merged in before quantizing: no LoRA at run time, so the fastest MOSS.
     moss("MOSS-Image Turbo 8-step", "moss-image-turbo-q4_0-molbal.gguf", 3_328_170_880L, 8, null),
-) + communityDit()
+    dit("Z-Image Turbo", "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_0.gguf", 3_683_370_944L, AuraImportFamily.ZIT, 8),
+    dit("NitroFusion 2 (1-2 steps)", "https://huggingface.co/AbrahamPJ/nightmare-nitrofusion2/resolve/main/nf2-Q4_0.gguf", 3_506_423_872L, AuraImportFamily.ZIT, 2),
+    dit("FLUX.2 Klein 4B", "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/main/flux-2-klein-4b-Q4_0.gguf", 2_460_378_560L, AuraImportFamily.KLEIN_4B, 4),
+    dit("FLUX.2 Klein 9B", "https://huggingface.co/leejet/FLUX.2-klein-9B-GGUF/resolve/main/flux-2-klein-9b-Q4_0.gguf", 5_616_208_032L, AuraImportFamily.KLEIN_9B, 4),
+    dit("FLUX.3 Image Klein", "https://huggingface.co/leejet/flux-3-image-klein-GGUF/resolve/main/flux3-image-klein-Q4_0.gguf", 3_514_023_104L, AuraImportFamily.KLEIN_3, 16),
+    dit("FLUX.1 dev", "https://huggingface.co/city96/FLUX.1-dev-gguf/resolve/main/flux1-dev-Q4_0.gguf", 6_791_167_136L, AuraImportFamily.FLUX_1, 20),
+    )
 }
+
+/** A single-file DiT model the DiT tab offers, with the steps it is made for. */
+private fun dit(name: String, url: String, bytes: Long, family: AuraImportFamily, steps: Int) = NpuCatalogEntry(
+    name = name,
+    kind = NpuCatalogKind.DIT,
+    url = url,
+    bytes = bytes,
+    ditFileName = url.substringAfterLast('/'),
+    family = family,
+    defaultSteps = steps,
+)
 
 /** Mr-J-369's ready-to-use Q4_0 DiT models (huggingface.co/Mr-J-369/dit-Q4_0-Qualcomm). */
 private const val COMMUNITY_DIT_REPO = "https://huggingface.co/Mr-J-369/dit-Q4_0-Qualcomm/resolve/main/"
@@ -163,7 +185,8 @@ internal fun ditFileFamily(fileName: String): AuraImportFamily? {
     }
 }
 
-private fun communityDit(): List<NpuCatalogEntry> = COMMUNITY_DIT_FILES.mapNotNull { (file, bytes) ->
+/** Mr. J's DiT models as last seen, for the Mr. J tab when Hugging Face cannot be reached. */
+internal fun mrjStaticDit(): List<NpuCatalogEntry> = COMMUNITY_DIT_FILES.mapNotNull { (file, bytes) ->
     val family = ditFileFamily(file) ?: return@mapNotNull null
     NpuCatalogEntry(
         name = file.removeSuffix(".gguf").removeSuffix("-Q4_0").replace('*', 'x'),

@@ -36,6 +36,12 @@ import com.mrj.fancyai.ui.settings.ExternalModelPicker
 import com.mrj.fancyai.ui.theme.AccentSoft
 import com.mrj.fancyai.ui.theme.Danger
 import java.io.File
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
 
 @Composable
 internal fun AuraController.ModelsPage(
@@ -251,7 +257,17 @@ private fun AuraController.DownloadModelsSection() {
 @Composable
 private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var kind by remember { mutableStateOf(NpuCatalogKind.DIT) }
+    var tab by remember { mutableStateOf(CatalogTab.DIT) }
+    var mrjEntries by remember { mutableStateOf<List<NpuCatalogEntry>?>(null) }
+    var mrjRefresh by remember { mutableStateOf(0) }
+    var mrjLoaded by remember { mutableStateOf(-1) }
+    LaunchedEffect(tab, mrjRefresh) {
+        if (tab == CatalogTab.MRJ && mrjLoaded != mrjRefresh) {
+            mrjEntries = null
+            mrjEntries = withContext(Dispatchers.IO) { MrjCatalog.load(context, refresh = mrjRefresh > 0) }
+            mrjLoaded = mrjRefresh
+        }
+    }
     val installedNames = state.models.map { it.file.name }.toSet()
     AppDialog(
         onDismissRequest = onDismiss,
@@ -266,19 +282,23 @@ private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NpuCatalogKind.entries.forEach { option ->
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CatalogTab.entries.forEach { option ->
                         FilterChip(
-                            selected = kind == option,
-                            onClick = { kind = option },
+                            selected = tab == option,
+                            onClick = { tab = option },
                             label = {
                                 Text(
                                     stringResource(
                                         when (option) {
-                                            NpuCatalogKind.SD15 -> R.string.aura_catalog_sd15
-                                            NpuCatalogKind.SDXL -> R.string.aura_catalog_sdxl
-                                            NpuCatalogKind.CPU -> R.string.aura_catalog_cpu
-                                            NpuCatalogKind.DIT -> R.string.aura_catalog_dit
+                                            CatalogTab.SD15 -> R.string.aura_catalog_sd15
+                                            CatalogTab.SDXL -> R.string.aura_catalog_sdxl
+                                            CatalogTab.CPU -> R.string.aura_catalog_cpu
+                                            CatalogTab.DIT -> R.string.aura_catalog_dit
+                                            CatalogTab.MRJ -> R.string.aura_catalog_mrj
                                         },
                                     ),
                                 )
@@ -286,26 +306,46 @@ private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
                         )
                     }
                 }
-                if (kind == NpuCatalogKind.DIT) {
+                if (tab == CatalogTab.MRJ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.aura_catalog_mrj_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { mrjRefresh++ }, enabled = mrjEntries != null) {
+                            Text(stringResource(R.string.aura_catalog_refresh))
+                        }
+                    }
+                    if (mrjEntries == null) CircularProgressIndicator(Modifier.size(24.dp))
+                }
+                if (tab == CatalogTab.DIT) {
                     Text(
                         stringResource(R.string.aura_catalog_dit_note),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (kind == NpuCatalogKind.SDXL && !npuSdxlSupported) {
+                if (tab == CatalogTab.SDXL && !npuSdxlSupported) {
                     Text(
                         stringResource(R.string.aura_catalog_sdxl_warning),
                         style = MaterialTheme.typography.bodySmall,
                         color = Danger,
                     )
                 }
-                val entries = NPU_CATALOG.filter { it.kind == kind }
+                val entries = when (tab) {
+                    CatalogTab.MRJ -> mrjEntries.orEmpty()
+                    CatalogTab.DIT -> NPU_CATALOG.filter { it.kind == NpuCatalogKind.DIT }
+                    CatalogTab.SD15 -> NPU_CATALOG.filter { it.kind == NpuCatalogKind.SD15 }
+                    CatalogTab.SDXL -> NPU_CATALOG.filter { it.kind == NpuCatalogKind.SDXL }
+                    CatalogTab.CPU -> NPU_CATALOG.filter { it.kind == NpuCatalogKind.CPU }
+                }
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(entries, key = { it.folderName }) { entry ->
+                    items(entries, key = { "${it.folderName}|${it.url}" }) { entry ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -314,12 +354,21 @@ private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
                                 Text(entry.name, style = MaterialTheme.typography.bodyMedium)
                                 Text(
                                     listOfNotNull(
-                                        entry.family?.let { stringResource(it.labelRes()) },
+                                        entry.family?.let { stringResource(it.labelRes()) }
+                                            ?: if (tab == CatalogTab.MRJ) stringResource(
+                                                when (entry.kind) {
+                                                    NpuCatalogKind.SD15 -> R.string.aura_catalog_sd15
+                                                    NpuCatalogKind.SDXL -> R.string.aura_catalog_sdxl
+                                                    NpuCatalogKind.CPU -> R.string.aura_catalog_cpu
+                                                    NpuCatalogKind.DIT -> R.string.aura_catalog_dit
+                                                },
+                                            ) else null,
                                         Formatter.formatShortFileSize(context, entry.totalBytes),
                                     ).joinToString(" · "),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                entry.note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Danger) }
                             }
                             if (entry.folderName in installedNames) {
                                 Text(
