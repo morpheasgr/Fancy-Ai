@@ -64,6 +64,14 @@ internal data class LocalVideoModel(
     /** 0 keeps the engine's per-model default. */
     val flowShift: Float get() = if (family == LocalVideoFamily.WAN && !isA14b && !isDistilled) 3f else 0f
 
+    /** MiniMax H3 Reference (Ref2VA): the picture is a subject reference, not the first frame. */
+    val isH3Reference: Boolean
+        get() = family == LocalVideoFamily.MINIMAX_H3 && (
+            File(dir, LocalVideoModels.H3_REFERENCE_MARKER).exists() ||
+                File(contents, "llm_vision.gguf").isFile ||
+                contents.listFiles()?.any { it.name.lowercase(Locale.ROOT).contains("ref2v") } == true
+            )
+
     /** Wan 2.2 A14B comes as separate text-to-video and image-to-video models. */
     val isA14bI2v: Boolean get() = isA14b && lowerName.contains("i2v")
 
@@ -129,6 +137,8 @@ internal data class LocalVideoDownload(
     /** LoRAs installed (and switched on) in the model's LoRA folder, e.g. Lightning for 4 steps. */
     val loras: List<LocalVideoLoraFile> = emptyList(),
     val loraFamily: VideoLoraFamily? = null,
+    /** Extra marker files written into the model folder. */
+    val markers: List<String> = emptyList(),
 ) {
     val totalBytes: Long get() = files.sumOf { it.second.second } + loras.sumOf { it.bytes }
 }
@@ -142,6 +152,7 @@ internal data class LocalVideoLoraFile(
 
 internal object LocalVideoModels {
     const val WAN_HIGH_DIT = "dit_high.gguf"
+    const val H3_REFERENCE_MARKER = "H3REF"
     private const val LINK_FILE = ".linkdir"
     private const val HF = "https://huggingface.co/"
     private const val UMT5_URL = HF + "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf"
@@ -248,7 +259,7 @@ internal object LocalVideoModels {
             id = "minimax_h3_fast",
             name = "MiniMax H3",
             family = LocalVideoFamily.MINIMAX_H3,
-            summary = "Video with sound from text, 4 steps, 24 fps. Needs a 12 GB phone.",
+            summary = "Video with sound from text, or from a start picture used as the first frame. 4 steps, 24 fps. Needs a 12 GB phone.",
             licenseUrl = "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
             files = listOf(
                 "dit.gguf" to (HF + "AbrahamPJ/fasth3-dense-v1-q4_0-gguf/resolve/main/fasth3_dense_v1_euler4_q4_0.gguf" to 11_583_540_608L),
@@ -257,6 +268,32 @@ internal object LocalVideoModels {
                 "clipproj.safetensors" to (HF + "NicoLab28/ClipProj-MiniMax-H3/resolve/main/mmh3-4b-ClipProj-v3.1.safetensors" to 26_256_128L),
                 "llm.gguf" to (QWEN3_VL_4B_URL to QWEN3_VL_4B_BYTES),
             ),
+        ),
+        LocalVideoDownload(
+            id = "minimax_h3_ref",
+            name = "MiniMax H3 Reference",
+            family = LocalVideoFamily.MINIMAX_H3,
+            summary = "Video with sound that keeps a picture's subject (a person, a character) in a new scene; " +
+                "call it \"Picture 1\" in the prompt. 4 steps with the Ref2V turbo LoRA. Shares H3's parts.",
+            licenseUrl = "https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE",
+            files = listOf(
+                "dit.gguf" to (HF + "AbrahamPJ/minimax-h3-ref2va-pruned-q4_0-gguf/resolve/8e38ae9358fdf807889e1b1e1dfb9c4d8271d53d/h3_ref2va_pruned_q4_0.gguf" to 11_564_180_576L),
+                "llm_vision.gguf" to (HF + "bartowski/Qwen_Qwen3-VL-4B-Instruct-GGUF/resolve/30cab06d3c6ade289ddc97a9d7c75c2b847ff32a/mmproj-Qwen_Qwen3-VL-4B-Instruct-f16.gguf" to 836_180_256L),
+                "vae.gguf" to (HF + "ZawShiShawn/Gestura-MiniMax-H3-VAE-GGUF/resolve/main/split/vae/minimax_h3_video_vae_Q8_0.gguf" to 2_936_962_688L),
+                "audio_vae.safetensors" to (HF + "Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors" to 605_254_808L),
+                "clipproj.safetensors" to (HF + "NicoLab28/ClipProj-MiniMax-H3/resolve/main/mmh3-4b-ClipProj-v3.1.safetensors" to 26_256_128L),
+                "llm.gguf" to (QWEN3_VL_4B_URL to QWEN3_VL_4B_BYTES),
+            ),
+            loras = listOf(
+                LocalVideoLoraFile(
+                    "ref2v_turbo_4step.safetensors",
+                    HF + "Comfy-Org/MiniMax-H3/resolve/4b53a35191437de05370da548e59aeabe2a5a09a/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+                    1_956_193_000L,
+                    LoraExpert.BOTH,
+                ),
+            ),
+            loraFamily = VideoLoraFamily.MINIMAX_H3_REF,
+            markers = listOf(H3_REFERENCE_MARKER),
         ),
     )
 
@@ -344,6 +381,7 @@ internal object LocalVideoModels {
         if (ext != "gguf" && ext != "safetensors") return null
         return when {
             lower.contains("clipproj") -> "clipproj.safetensors"
+            lower.contains("mmproj") -> "llm_vision.gguf"
             lower.contains("audio") && lower.contains("vae") -> "audio_vae.$ext"
             lower.startsWith("taew") || lower.startsWith("tae.") || lower.contains("_tae") -> "tae.safetensors"
             lower.contains("vae") -> "vae.$ext"
@@ -503,6 +541,7 @@ internal object LocalVideoModels {
                 }
             }
         }
+        download.markers.forEach { File(dir, it).writeText("") }
         File(dir, download.family.marker).writeText("")
         return checkNotNull(read(dir))
     }

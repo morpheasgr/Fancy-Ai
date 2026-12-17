@@ -884,6 +884,8 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     std::string highNoisePath;
     std::string taePath;
     std::string audioVaePath;
+    std::string videoVisionPath;
+    unsetenv("FANCY_VIDEO_AS_REFERENCE");
     if (isVideo) {
         const std::string videoDir = linkDir.empty() ? modelDir : linkDir;
         auto firstExisting = [](std::initializer_list<std::string> candidates) -> std::string {
@@ -951,6 +953,14 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder,
                                      kreaDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf"});
             audioVaePath = firstExisting({videoDir + "/audio_vae.safetensors", videoDir + "/audio_vae.gguf"});
+            // H3 Reference: the Ref2VA DiT reads the picture through Qwen3-VL's vision tower.
+            const bool h3Reference = access((modelDir + "/H3REF").c_str(), F_OK) == 0 ||
+                                     access((videoDir + "/llm_vision.gguf").c_str(), F_OK) == 0 ||
+                                     !findByKeyword("ref2v").empty();
+            if (h3Reference) {
+                videoVisionPath = firstExisting({videoDir + "/llm_vision.gguf", findByKeyword("mmproj")});
+                setenv("FANCY_VIDEO_AS_REFERENCE", "1", 1);
+            }
             const std::string adapter = firstExisting({videoDir + "/clipproj.safetensors", findByKeyword("clipproj")});
             if (adapter.empty()) {
                 unsetenv("FANCY_H3_TEXT_ADAPTER");
@@ -1036,6 +1046,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         }
     }
 
+    if (isVideo && !videoVisionPath.empty()) visionPath = videoVisionPath;
     LOGI("Loading DiT kind=%d diff=%s llm=%s vision=%s t5=%s vae=%s", kindInt, diffModelPath.c_str(), llmPath.c_str(), visionPath.c_str(), t5Path.c_str(), vaePath.c_str());
 
     dit_ctx_params params{};

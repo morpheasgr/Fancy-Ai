@@ -486,10 +486,22 @@ bool engine_generate_video(dit_ctx *ctx, const dit_video_params *params,
     gen.lora_count = static_cast<uint32_t>(sd_loras.size());
   }
 
+  // MiniMax H3 Reference (Ref2VA) keeps the picture's subject in a new scene: the picture
+  // goes in as a reference, not as the first-frame keyframe (the two cannot be combined).
+  sd_image_t reference_image{};
+  const char *as_reference = getenv("FANCY_VIDEO_AS_REFERENCE");
+  const bool use_reference = as_reference && as_reference[0] == '1';
   if (params->init_image_rgb && params->init_width > 0 && params->init_height > 0) {
-    gen.init_image = {static_cast<uint32_t>(params->init_width),
-                      static_cast<uint32_t>(params->init_height), 3,
-                      const_cast<uint8_t *>(params->init_image_rgb)};
+    const sd_image_t picture = {static_cast<uint32_t>(params->init_width),
+                                static_cast<uint32_t>(params->init_height), 3,
+                                const_cast<uint8_t *>(params->init_image_rgb)};
+    if (use_reference) {
+      reference_image = picture;
+      gen.ref_images = &reference_image;
+      gen.ref_images_count = 1;
+    } else {
+      gen.init_image = picture;
+    }
   }
   if (params->end_image_rgb && params->end_width > 0 && params->end_height > 0) {
     gen.end_image = {static_cast<uint32_t>(params->end_width),
