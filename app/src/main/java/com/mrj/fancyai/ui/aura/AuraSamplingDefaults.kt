@@ -25,7 +25,12 @@ private val DISTILLED_NAME = Regex("dmd2|lcm|turbo|lightning|hyper", RegexOption
  * defaults that Fancy's own LCM-merged packages are made for.
  */
 internal fun samplingDefaults(modelDir: File, isDit: Boolean): SamplingDefaults {
-    if (isDit) return SamplingDefaults(DEFAULT_STEPS, DEFAULT_CFG, SamplerType.EULER.name, Schedule.BETA.name)
+    if (isDit) {
+        // A catalog download notes the steps its few-step LoRA is made for (MOSS SFT 4-step).
+        val config = runCatching { File(modelDir, "config.json").takeIf(File::isFile)?.let { JSONObject(it.readText()) } }.getOrNull()
+        val steps = config?.optInt("default_steps", 0)?.takeIf { it in 1..50 }?.toString() ?: DEFAULT_STEPS
+        return SamplingDefaults(steps, DEFAULT_CFG, SamplerType.EULER.name, Schedule.BETA.name)
+    }
     val name = modelDir.name
     val isCatalog = NPU_CATALOG.any { it.folderName == name }
     val base = if (isCatalog && !DISTILLED_NAME.containsMatchIn(name)) FULL_DEFAULTS else DISTILLED_DEFAULTS

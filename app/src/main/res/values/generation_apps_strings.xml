@@ -503,13 +503,15 @@
     <string name="aura_qwen3_encoder_note">Plain Qwen3–8B text encoder used by FLUX.2 Klein 9B.</string>
     <string name="aura_downloading_qwen3_encoder">Downloading Flux Klein 9B components…</string>
     <string name="aura_qwen3_encoder_install_failed">Flux Klein 9B components could not be installed.</string>
-    <string name="aura_catalog_button">Browse community models (NPU / CPU)</string>
+    <string name="aura_catalog_button">Browse models (DiT, NPU, CPU)</string>
     <string name="aura_catalog_title">Community models</string>
     <string name="aura_catalog_note">Ready-made community checkpoints converted for the Snapdragon NPU (SD 1.5, SDXL) or the CPU. Several are uncensored. SD 1.5 build for this phone: %1$s.</string>
     <string name="aura_catalog_sdxl_warning">SDXL packages need a Snapdragon 8 Gen 3 or newer; this phone may not run them.</string>
     <string name="aura_catalog_sd15">SD 1.5</string>
     <string name="aura_catalog_sdxl">SDXL</string>
     <string name="aura_catalog_cpu">CPU</string>
+    <string name="aura_catalog_dit">DiT</string>
+    <string name="aura_catalog_dit_note">Ready-to-use Q4_0 models for the DiT engine (MOSS, Krea 2, Klein, Z-Image, Anima, FLUX.1). Each family also needs its components row below (encoder and VAE, once). The MOSS SFT and Base few-step LoRAs come with them and are applied automatically.</string>
     <string name="aura_catalog_download">Download</string>
     <string name="aura_catalog_installed">Installed</string>
     <string name="aura_catalog_downloading">Downloading %1$s</string>

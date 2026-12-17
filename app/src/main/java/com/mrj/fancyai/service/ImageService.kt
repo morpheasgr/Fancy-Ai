@@ -78,13 +78,18 @@ class ImageService : Service() {
             loraStrengths: FloatArray?,
             callback: IImageCallback?,
         ) {
-            val validLoras = loraPaths.orEmpty().mapNotNull { path ->
+            // LoRAs inside files/loras, plus the LoRA the model itself is made for (MOSS few-step).
+            val ownLora = modelDir?.let { runCatching { com.mrj.fancyai.ui.aura.ownLoraFile(File(it))?.canonicalFile }.getOrNull() }
+            val checked = loraPaths.orEmpty().mapIndexedNotNull { index, path ->
                 runCatching {
                     val root = File(filesDir, "loras").canonicalFile
                     val target = File(path).canonicalFile
-                    if (target.isFile && target.path.startsWith(root.path + File.separator)) target.path else null
+                    if (target.isFile && (target.path.startsWith(root.path + File.separator) || target == ownLora)) {
+                        target.path to (loraStrengths?.getOrNull(index) ?: 1f)
+                    } else null
                 }.getOrNull()
             }
+            val validLoras = checked.map { it.first }
             startOperation(callback, steps, cfg, "generation", livePreview) { onProgress, onPreview ->
                 generateImage(
                     modelDir = requireNotNull(modelDir),
@@ -110,7 +115,7 @@ class ImageService : Service() {
                     maskPath = maskPath.orEmpty(),
                     referenceImagePaths = referenceImagePaths.orEmpty(),
                     loraPaths = validLoras,
-                    loraStrengths = loraStrengths ?: FloatArray(0),
+                    loraStrengths = checked.map { it.second }.toFloatArray(),
                     onProgress = onProgress,
                     onPreview = onPreview,
                 )

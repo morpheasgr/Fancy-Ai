@@ -17,13 +17,22 @@ import java.io.File
  * Snapdragon NPU or the MNN CPU runtime). They use the same layout as manual
  * imports, so they install through [SdModel.import].
  */
-internal enum class NpuCatalogKind { SD15, SDXL, CPU }
+internal enum class NpuCatalogKind { SD15, SDXL, CPU, DIT }
 
+/**
+ * A catalog package. SD packages are one zip ([url]). DiT models ([NpuCatalogKind.DIT]) are a
+ * diffusion model file ([url], saved as [ditFileName]) plus an optional LoRA the model is made
+ * for ([ownLora], applied at 1.0 on every run), and use the family's shared encoder and VAE.
+ */
 internal data class NpuCatalogEntry(
     val name: String,
     val kind: NpuCatalogKind,
     val url: String,
     val bytes: Long,
+    val ditFileName: String = "",
+    val ownLora: DitBaseFile? = null,
+    val family: AuraImportFamily? = null,
+    val defaultSteps: Int? = null,
 ) {
     val folderName: String
         get() = SdModel.sanitize(
@@ -31,9 +40,140 @@ internal data class NpuCatalogEntry(
                 NpuCatalogKind.SD15 -> " NPU"
                 NpuCatalogKind.SDXL -> " SDXL NPU"
                 NpuCatalogKind.CPU -> " CPU"
+                NpuCatalogKind.DIT -> ""
             },
         )
+
+    val totalBytes: Long
+        get() = bytes + (ownLora?.size ?: 0L)
 }
+
+/** Folder inside a model folder that holds the LoRA the model is made for (see [ownLoraFile]). */
+internal const val OWN_LORA_DIR = "own_lora"
+
+private const val MOSS_REPO = "https://huggingface.co/AbrahamPJ/nightmare-moss-image/resolve/main/"
+private const val MOSS_SFT_BYTES = 3_217_359_072L
+
+private fun moss(name: String, file: String, bytes: Long, steps: Int, lora: DitBaseFile?) = NpuCatalogEntry(
+    name = name,
+    kind = NpuCatalogKind.DIT,
+    url = MOSS_REPO + file,
+    bytes = bytes,
+    ditFileName = file,
+    ownLora = lora,
+    family = AuraImportFamily.MOSS,
+    defaultSteps = steps,
+)
+
+private val DIT_CATALOG: List<NpuCatalogEntry> by lazy {
+    listOf(
+    // SFT with lodestones' 8-step DMD LoRA, pinned to the commit Nightmare tested (the file
+    // name says "latest", so main can change under it at the same size).
+    moss(
+        "MOSS-Image SFT 8-step", "moss-image-sft-q4_0.gguf", MOSS_SFT_BYTES, 8,
+        DitBaseFile(
+            "lora_latest.safetensors",
+            "https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd/resolve/f95df83b5e90ae91ea412434b3f9b7f1c8c6314f/lora_latest.safetensors",
+            1_189_176_800L,
+        ),
+    ),
+    moss(
+        "MOSS-Image SFT 4-step", "moss-image-sft-q4_0.gguf", MOSS_SFT_BYTES, 4,
+        DitBaseFile(
+            "moss_image_sft_4step_v2.0.safetensors",
+            "https://huggingface.co/akhaliq/MOSS-Image-SFT-4-steps/resolve/main/moss_image_sft_4step_v2.0.safetensors",
+            1_189_176_752L,
+        ),
+    ),
+    moss(
+        "MOSS-Image Base 8-step", "moss-image-base-q4_0.gguf", MOSS_SFT_BYTES, 8,
+        DitBaseFile(
+            "lora.safetensors",
+            "https://huggingface.co/lodestones/MOSS-Image-Base-8-steps-dmd/resolve/main/lora.safetensors",
+            1_189_176_800L,
+        ),
+    ),
+    // SFT with the 8-step LoRA merged in before quantizing: no LoRA at run time, so the fastest MOSS.
+    moss("MOSS-Image Turbo 8-step", "moss-image-turbo-q4_0-molbal.gguf", 3_328_170_880L, 8, null),
+) + communityDit()
+}
+
+/** Mr-J-369's ready-to-use Q4_0 DiT models (huggingface.co/Mr-J-369/dit-Q4_0-Qualcomm). */
+private const val COMMUNITY_DIT_REPO = "https://huggingface.co/Mr-J-369/dit-Q4_0-Qualcomm/resolve/main/"
+private val COMMUNITY_DIT_FILES = listOf(
+    "Flux2Klein9B-p-master-Q4_0.gguf" to 5_254_469_888L,
+    "IntoRealismZITV10-Q4_0.gguf" to 4_511_516_608L,
+    "Jib_Mix_Moss_V3-fp8-Q4_0.gguf" to 3_328_170_752L,
+    "Klein-9B-jibMixKlein_v10Temptation-Q4_0.gguf" to 5_254_509_952L,
+    "Klein9B-MoodyDesireMix-Q4_0.gguf" to 5_254_469_888L,
+    "Klein9B-gonzalomo-Q4_0.gguf" to 5_254_509_952L,
+    "Klein9B-x3n0FluxX-Q4_0.gguf" to 5_254_469_888L,
+    "Krea2-gonzalomo-Q4_0.gguf" to 7_212_902_176L,
+    "MOSS-IMAGINIX_FP8-Q4_0.gguf" to 3_328_170_848L,
+    "Moody-Moss-Mix-V7.1_00001__clean-fp8-Q4_0.gguf" to 3_328_170_752L,
+    "ReaZIT-v10-Q4_0.gguf" to 4_511_532_000L,
+    "Snofs-KleinDistilled-9B-Q4_0.gguf" to 5_616_228_512L,
+    "UnrealVision-ZIT-Q4_0.gguf" to 4_511_371_200L,
+    "ZIT-By-Stable-Yogi-Q4_0.gguf" to 4_511_516_608L,
+    "analogMadnessKrea2Turbo_v40_3254938-Q4_0.gguf" to 7_673_031_680L,
+    "anima-novaOrangeAM_v5029B-Q4_0.gguf" to 1_719_541_280L,
+    "f**ktoyNoirKrea2_v10-Q4_0.gguf" to 7_672_991_616L,
+    "flux-2-klein-4b-Q4_0.gguf" to 2_460_393_920L,
+    "flux-2-klein-9b_finalcut_fp16-Q4_0.gguf" to 5_616_228_608L,
+    "flux1-fluxArtfusion4Steps_v12-Q4_0.gguf" to 6_776_865_696L,
+    "flux1-gonzalomoChroma_v12FP8UNET-Q4_0.gguf" to 6_776_865_696L,
+    "flux1-ultimateFlux6steps_v10-Q4_0.gguf" to 6_776_865_696L,
+    "flux2Klein4BClear_fp8-Q4_0.gguf" to 2_256_904_640L,
+    "flux3Klein_klein_3299303-Q4_0.gguf" to 3_514_045_120L,
+    "hotXXXRealisticAnimaMix_v10-Q4_0.gguf" to 1_252_358_144L,
+    "klein4B-unstableRevolution-Q4_0.gguf" to 2_256_904_640L,
+    "kleinCenter4B_v33Schnell-Q4_0.gguf" to 2_256_904_704L,
+    "krea2-AsianFusion_V1.0_fp8-Q4_0.gguf" to 7_672_991_616L,
+    "krea2-IntoRealismK2FlashV3_int8_convrot-Q4_0.gguf" to 7_672_991_616L,
+    "krea2-kromafineTurbo-Q4_0.gguf" to 7_672_991_616L,
+    "krea2turbobadmilkmela_v10-Q4_0.gguf" to 7_672_991_616L,
+    "kromoss_v10-Q4_0.gguf" to 3_328_170_752L,
+    "lustifyNSFWCheckpoint_v10Krea2_2997637-Q4_0.gguf" to 7_672_991_616L,
+    "moodyREDKrea2NsfwSfw_fp8Krea2TurboV10-Q4_0.gguf" to 7_672_991_616L,
+    "moss-image-finalcut-6step-Q4_0.gguf" to 3_328_170_752L,
+    "moss-lexivisionM_V10-Q4_0.gguf" to 3_328_170_848L,
+    "moss-realismByStableYogi_v15Fp8-Q4_0.gguf" to 3_328_170_848L,
+    "oneObsessionAnima_v40-Q4_0.gguf" to 1_252_358_144L,
+    "snofsMossV1SFT_int8ConvRot-Q4_0.gguf" to 3_328_170_848L,
+    "velvetmuseKrea2Turbo_v35_3277413-Q4_0.gguf" to 7_676_539_776L,
+    "waiANIMA_v10Base10-Q4_0.gguf" to 1_252_358_144L,
+    "zit-gonzalomoZpop_insta2_2903967-Q4_0.gguf" to 4_511_375_232L,
+    "zit-lexivisionII_lexivisionZV104step-Q4_0.gguf" to 4_511_371_200L,
+    "zitZEUSDARKMOPZITZEUS_zitZEUSVMHV3-Q4_0.gguf" to 4_511_371_200L,
+)
+
+/** The family a DiT file name points to, for names such as `Klein9B-gonzalomo` or `krea2-kromafineTurbo`. */
+internal fun ditFileFamily(fileName: String): AuraImportFamily? {
+    val n = fileName.lowercase()
+    return when {
+        n.contains("moss") -> AuraImportFamily.MOSS
+        n.contains("krea2") || n.contains("krea_2") -> AuraImportFamily.KREA2
+        n.contains("anima") -> AuraImportFamily.ANIMA
+        n.contains("flux3") || n.contains("klein3") -> AuraImportFamily.KLEIN_3
+        n.contains("klein") && Regex("9b").containsMatchIn(n) -> AuraImportFamily.KLEIN_9B
+        n.contains("klein") -> AuraImportFamily.KLEIN_4B
+        n.contains("zit") || n.contains("z_image") || n.contains("z-image") -> AuraImportFamily.ZIT
+        n.contains("flux1") || n.contains("flux-1") -> AuraImportFamily.FLUX_1
+        else -> null
+    }
+}
+
+private fun communityDit(): List<NpuCatalogEntry> = COMMUNITY_DIT_FILES.mapNotNull { (file, bytes) ->
+    val family = ditFileFamily(file) ?: return@mapNotNull null
+    NpuCatalogEntry(
+        name = file.removeSuffix(".gguf").removeSuffix("-Q4_0").replace('*', 'x'),
+        kind = NpuCatalogKind.DIT,
+        url = COMMUNITY_DIT_REPO + java.net.URLEncoder.encode(file, "UTF-8").replace("+", "%20").replace("*", "%2A"),
+        bytes = bytes,
+        ditFileName = file.replace('*', 'x'),
+        family = family,
+    )
+}.sortedWith(compareBy({ it.family?.ordinal }, { it.name.lowercase() }))
 
 private const val SD15_REPO = "https://huggingface.co/xororz/sd-qnn/resolve/64d16039e0c3a71d3c5db1faccc090faae93cb28/"
 private const val SDXL_REPO = "https://huggingface.co/xororz/sdxl-qnn/resolve/ead90f4635e21e7412b8200a5efd220b0193beeb/"
@@ -146,7 +286,60 @@ internal val NPU_CATALOG: List<NpuCatalogEntry> by lazy {
     cpu("Anything V5", "AnythingV5.zip", 1191044427L),
     cpu("ChilloutMix", "ChilloutMix.zip", 1203917293L),
     cpu("CuteYukiMix", "CuteYukiMix.zip", 1188112898L),
-    cpu("QteaMix", "QteaMix.zip", 1191096924L),    )
+    cpu("QteaMix", "QteaMix.zip", 1191096924L),
+    ) + DIT_CATALOG
+}
+
+/**
+ * The LoRA a model is made for, applied at 1.0 on every run: the one a catalog download put
+ * in [OWN_LORA_DIR], or, for a linked Nightmare MOSS folder, the LoRA Nightmare keeps beside
+ * the model (`lora_latest.safetensors` for SFT 8-step, `dmd8.safetensors` for 4-step and
+ * Base). Turbo has its LoRA merged in and brings none.
+ */
+internal fun ownLoraFile(modelDir: File): File? {
+    File(modelDir, OWN_LORA_DIR).listFiles().orEmpty()
+        .firstOrNull { it.isFile && it.length() > 0L && it.name.endsWith(".safetensors", ignoreCase = true) }
+        ?.let { return it }
+    val linked = File(modelDir, ".linkdir").takeIf { it.isFile }?.readText()?.trim()?.let(::File) ?: return null
+    if (!linked.isDirectory || linkedFolderFamily(linked) != AuraImportFamily.MOSS) return null
+    if (linked.name.contains("turbo", ignoreCase = true)) return null
+    return listOf("lora_latest.safetensors", "dmd8.safetensors")
+        .map { File(linked, it) }
+        .firstOrNull { it.isFile && it.length() > 0L }
+}
+
+/** Downloads a DiT catalog model into a staging folder and moves it into place once whole. */
+private suspend fun AuraController.installDitCatalogFiles(entry: NpuCatalogEntry): File {
+    val root = File(app.filesDir, "sd_models").apply { mkdirs() }
+    val target = File(root, entry.folderName)
+    val staging = File(app.filesDir, "dit-catalog-partial/${entry.folderName}").apply { mkdirs() }
+    val downloading = app.getString(R.string.aura_catalog_downloading, entry.name)
+    val total = entry.totalBytes.toFloat()
+    operation(downloading, 0f)
+    val dit = File(staging, entry.ditFileName)
+    if (dit.length() != entry.bytes) {
+        downloadFile(context = app, url = entry.url, target = dit, expectedSize = entry.bytes) { read, _ ->
+            operation(downloading, read / total)
+        }
+    }
+    entry.ownLora?.let { lora ->
+        val file = File(staging, "$OWN_LORA_DIR/${lora.name}")
+        if (file.length() != lora.size) {
+            downloadFile(context = app, url = lora.url, target = file, expectedSize = lora.size) { read, _ ->
+                operation(downloading, (entry.bytes + read) / total)
+            }
+        }
+    }
+    entry.family?.marker?.let { File(staging, it).createNewFile() }
+    entry.defaultSteps?.let { steps ->
+        File(staging, "config.json").writeText("{\"default_steps\": $steps, \"default_cfg\": 1}")
+    }
+    if (target.exists()) target.deleteRecursively()
+    if (!staging.renameTo(target)) {
+        staging.copyRecursively(target, overwrite = true)
+        staging.deleteRecursively()
+    }
+    return target
 }
 
 internal fun AuraController.installNpuCatalogModel(entry: NpuCatalogEntry) {
@@ -156,6 +349,7 @@ internal fun AuraController.installNpuCatalogModel(entry: NpuCatalogEntry) {
         val zip = File(app.cacheDir, "npu-catalog/${entry.folderName}.zip")
         val installed = try {
             withContext(Dispatchers.IO) {
+                if (entry.kind == NpuCatalogKind.DIT) return@withContext installDitCatalogFiles(entry)
                 val downloading = app.getString(R.string.aura_catalog_downloading, entry.name)
                 operation(downloading, 0f)
                 downloadFile(

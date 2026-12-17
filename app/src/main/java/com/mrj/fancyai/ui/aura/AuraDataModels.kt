@@ -370,8 +370,11 @@ internal fun auraLocalGenerationConfig(
     val ditCacheMode = ditCacheModeEnum.name
     val ditPower = if (isDit) DitPower.fromName(preferences.getString("model.${model.name}.$KEY_DIT_POWER", DitPower.MAX.name)).name else DitPower.MAX.name
     val activeLoras = listLorasForModel(context, modelInfo).filter { it.enabled }
-    val loraPaths = activeLoras.map { it.file.absolutePath }
-    val loraStrengths = activeLoras.map { it.strength }
+    // The LoRA the model is made for (MOSS SFT/Base few-step) goes first at 1.0, unless the
+    // user already picked the same file in the LoRA list.
+    val ownLora = if (isDit) ownLoraFile(java.io.File(model.path))?.takeIf { own -> activeLoras.none { it.file.name == own.name } } else null
+    val loraPaths = listOfNotNull(ownLora?.absolutePath) + activeLoras.map { it.file.absolutePath }
+    val loraStrengths = listOfNotNull(ownLora?.let { 1f }) + activeLoras.map { it.strength }
     val metadata = AuraImageMetadata(
         prompt = prompt,
         negative = negative,

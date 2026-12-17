@@ -29,7 +29,6 @@ import com.mrj.fancyai.ui.kit.AppDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mrj.fancyai.R
@@ -121,14 +120,7 @@ internal fun AuraController.GetModelsPage(
 
 @Composable
 private fun AuraController.DownloadModelsSection() {
-    val uriHandler = LocalUriHandler.current
     AuraSection(stringResource(R.string.aura_tab_get_models)) {
-        OutlinedButton(
-            onClick = { uriHandler.openUri("https://huggingface.co/Mr-J-369") },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(R.string.aura_browse_models))
-        }
         val actionEnabled = (state.operation == null) && !state.generating
         val context = LocalContext.current
         var catalogOpen by remember { mutableStateOf(false) }
@@ -248,7 +240,7 @@ private fun AuraController.DownloadModelsSection() {
 @Composable
 private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var kind by remember { mutableStateOf(NpuCatalogKind.SD15) }
+    var kind by remember { mutableStateOf(NpuCatalogKind.DIT) }
     val installedNames = state.models.map { it.file.name }.toSet()
     AppDialog(
         onDismissRequest = onDismiss,
@@ -275,12 +267,20 @@ private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
                                             NpuCatalogKind.SD15 -> R.string.aura_catalog_sd15
                                             NpuCatalogKind.SDXL -> R.string.aura_catalog_sdxl
                                             NpuCatalogKind.CPU -> R.string.aura_catalog_cpu
+                                            NpuCatalogKind.DIT -> R.string.aura_catalog_dit
                                         },
                                     ),
                                 )
                             },
                         )
                     }
+                }
+                if (kind == NpuCatalogKind.DIT) {
+                    Text(
+                        stringResource(R.string.aura_catalog_dit_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 if (kind == NpuCatalogKind.SDXL && !npuSdxlSupported) {
                     Text(
@@ -294,7 +294,7 @@ private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
                     modifier = Modifier.heightIn(max = 420.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(entries, key = { it.url }) { entry ->
+                    items(entries, key = { it.folderName }) { entry ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +302,10 @@ private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text(entry.name, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    Formatter.formatShortFileSize(context, entry.bytes),
+                                    listOfNotNull(
+                                        entry.family?.let { stringResource(it.labelRes()) },
+                                        Formatter.formatShortFileSize(context, entry.totalBytes),
+                                    ).joinToString(" · "),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
