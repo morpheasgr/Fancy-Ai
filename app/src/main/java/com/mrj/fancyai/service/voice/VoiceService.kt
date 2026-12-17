@@ -54,7 +54,7 @@ class VoiceService : Service() {
     private var sttRequestId = 0L
     private var ttsRequestId = 0L
     private var localStt: Pair<String, LocalSttEngine>? = null
-    private var localTts: Pair<String, LocalTtsEngine>? = null
+    private var localTts: Pair<String, TtsEngine>? = null
 
     private val binder = object : IVoiceService.Stub() {
         override fun listen(
@@ -156,6 +156,7 @@ class VoiceService : Service() {
 
     override fun onDestroy() {
         releaseEngines()
+        LlamaSpeechModels.close()
         scope.cancelScope()
         super.onDestroy()
     }
@@ -249,7 +250,8 @@ class VoiceService : Service() {
                         val key = "$model@$voice"
                         localTts?.takeIf { it.first == key }?.second ?: run {
                             localTts?.second?.release()
-                            LocalTtsEngine(this@VoiceService, model, voice).also { localTts = key to it }
+                            (if (LocalVoicePack.llamaPacks.any { it.id == model }) LlamaTtsEngine(this@VoiceService, model, voice)
+                                else LocalTtsEngine(this@VoiceService, model, voice)).also { localTts = key to it }
                         }
                     }
                     ANDROID_PROVIDER -> AndroidTtsEngine.create(this@VoiceService)

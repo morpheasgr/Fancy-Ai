@@ -107,7 +107,7 @@ internal object VoiceSettingsStore {
             if (provider == VoiceProvider.LOCAL) when (model) {
                 LocalVoicePack.KOKORO.id -> "auto"
                 LocalVoicePack.SUPERTONIC.id -> "0"
-                else -> ""
+                else -> if (LocalVoicePack.llamaPacks.any { it.id == model }) "default" else ""
             } else ""
         }
 

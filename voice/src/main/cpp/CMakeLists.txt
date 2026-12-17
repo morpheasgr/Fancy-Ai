@@ -1,0 +1,47 @@
+cmake_minimum_required(VERSION 3.22)
+project(fancy_tts C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+if (NOT LLAMA_TTS_DIR)
+    set(LLAMA_TTS_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../tools/llama_tts/src/llama.cpp")
+endif()
+
+# Everything static, folded into one library; only the JNI entry points are exported.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_COMMON ON CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
+set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
+set(LLAMA_SUBPROCESS OFF CACHE BOOL "" FORCE)
+set(MTMD_VIDEO OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_LLAMAFILE ON CACHE BOOL "" FORCE)
+if (ANDROID)
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    # Snapdragon 8 Gen 1 and later: dot product, int8 matrix multiply and fp16 arithmetic.
+    set(GGML_CPU_ARM_ARCH "armv8.6-a+dotprod+i8mm+fp16" CACHE STRING "" FORCE)
+endif()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+
+add_subdirectory("${LLAMA_TTS_DIR}" llama EXCLUDE_FROM_ALL)
+add_subdirectory("${LLAMA_TTS_DIR}/tools/mtmd" mtmd EXCLUDE_FROM_ALL)
+
+add_library(tts_core STATIC tts_engine.cpp)
+target_link_libraries(tts_core PUBLIC mtmd llama-common llama)
+target_include_directories(tts_core PUBLIC "${LLAMA_TTS_DIR}/tools/mtmd" "${LLAMA_TTS_DIR}/common")
+
+if (ANDROID)
+    add_library(fancy_tts SHARED tts_jni.cpp)
+    target_link_libraries(fancy_tts PRIVATE tts_core android log)
+    target_link_options(fancy_tts PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-Bsymbolic" "-Wl,--gc-sections" "-Wl,-z,max-page-size=16384")
+else()
+    add_executable(tts_host_test tts_host_test.cpp)
+    target_link_libraries(tts_host_test PRIVATE tts_core)
+endif()

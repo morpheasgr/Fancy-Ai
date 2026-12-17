@@ -24,9 +24,14 @@ internal object VoiceLibrary {
         val custom = context.getSharedPreferences("voice", Context.MODE_PRIVATE).all.mapNotNull { (key, value) ->
             if (key.startsWith("voice_name@") && value is String) SavedVoice("pocket", key.substringAfter('@'), value) else null
         }.sortedBy { it.name.lowercase() }
+        // llama.cpp models speak with their own voice, or clone any recorded voice.
+        val llama = LocalVoicePack.llamaPacks.flatMap { pack ->
+            listOf(SavedVoice(pack.id, "default", context.getString(R.string.voice_llama_default, context.getString(pack.title)))) +
+                custom.map { SavedVoice(pack.id, it.id, context.getString(R.string.voice_llama_cloned, it.name, context.getString(pack.title))) }
+        }
         return custom + SavedVoice("kokoro", "auto", context.getString(R.string.voice_follow_language)) + builtIn +
             List(10) { id -> SavedVoice(LocalVoicePack.SUPERTONIC.id, id.toString(),
-                context.getString(R.string.voice_supertonic_speaker, id + 1)) }
+                context.getString(R.string.voice_supertonic_speaker, id + 1)) } + llama
     }
 
     fun characterVoice(context: Context, characterId: String): SavedVoice? {

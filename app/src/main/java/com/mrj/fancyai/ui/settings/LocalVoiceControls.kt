@@ -45,6 +45,7 @@ import com.mrj.fancyai.service.voice.VoiceLibrary
 import com.mrj.fancyai.service.voice.VoiceModelKind
 import com.mrj.fancyai.service.voice.VoiceShape
 import com.mrj.fancyai.ui.aura.ValueSlider
+import com.mrj.fancyai.voice.LlamaSpeech
 import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.kit.PostInput
 import com.mrj.fancyai.ui.theme.Accent
@@ -69,7 +70,8 @@ internal fun LocalVoiceControls(
     DisposableEffect(controller) { onDispose { controller.downloads.cancel() } }
     var deleteTarget by remember { mutableStateOf<LocalVoicePack?>(null) }
     val packs = if (kind == VoiceModelKind.STT) listOf(LocalVoicePack.WHISPER, LocalVoicePack.ZIPFORMER)
-        else listOf(LocalVoicePack.POCKET, LocalVoicePack.KOKORO, LocalVoicePack.SUPERTONIC)
+        else listOf(LocalVoicePack.POCKET, LocalVoicePack.KOKORO, LocalVoicePack.SUPERTONIC) +
+            (if (LlamaSpeech.available) LocalVoicePack.llamaPacks else emptyList())
     Column(Modifier.padding(top = 12.dp)) {
         if (kind == VoiceModelKind.TTS) {
             Text(

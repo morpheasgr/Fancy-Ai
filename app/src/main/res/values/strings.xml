@@ -667,4 +667,16 @@
     <string name="voice_shape_preview">Preview voice</string>
     <string name="voice_shape_preview_stop">Stop preview</string>
     <string name="voice_shape_preview_text">Hello! This is how I will sound when I talk to you.</string>
+    <string name="voice_pack_chatterbox_turbo">Chatterbox Turbo (English)</string>
+    <string name="voice_pack_chatterbox_turbo_detail">Expressive English speech from Resemble AI, quick on recent phones. Clones any recorded voice. Runs with llama.cpp. MIT license.</string>
+    <string name="voice_pack_chatterbox">Chatterbox Multilingual</string>
+    <string name="voice_pack_chatterbox_detail">Chatterbox in 23 languages, with the language taken from the text and phone settings. Clones any recorded voice. Slower than Turbo. MIT license.</string>
+    <string name="voice_pack_qwen3_tts">Qwen3-TTS 1.7B</string>
+    <string name="voice_pack_qwen3_tts_detail">High-quality speech in ten languages including Chinese, Japanese and Korean. Clones any recorded voice. Needs a fast phone. Apache 2.0 license.</string>
+    <string name="voice_pack_zonos3">ZONOS3 Mini</string>
+    <string name="voice_pack_zonos3_detail">Natural, expressive multilingual speech from Zyphra. Clones any recorded voice. Apache 2.0 license.</string>
+    <string name="voice_pack_voxcpm2">VoxCPM2</string>
+    <string name="voice_pack_voxcpm2_detail">Large multilingual model with the most natural speech here. Clones any recorded voice, or designs one from a description in parentheses at the start of the text, such as (A young woman, gentle and warm). Slow, and needs a lot of memory. Apache 2.0 license.</string>
+    <string name="voice_llama_default">%1$s voice</string>
+    <string name="voice_llama_cloned">%1$s, cloned by %2$s</string>
 </resources>
