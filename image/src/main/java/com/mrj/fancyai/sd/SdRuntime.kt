@@ -465,10 +465,12 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
             android.system.Os.setenv("DIT_LOW_RAM", "0", true)
         }
         android.system.Os.setenv("GGML_HEXAGON_POWER", power.ordinal.toString(), true)
-        if (kind == DIT_MODEL_ANIMA) {
-            android.system.Os.setenv("GGML_HEXAGON_OPFUSION", ANIMA_OPFUSION_MASK, true)
-        } else {
-            android.system.Os.unsetenv("GGML_HEXAGON_OPFUSION")
+        HexagonFusionFallback.markLoading(ctx, kind)
+        when {
+            // A model type that ran out of NPU fast memory (VTCM) on this phone runs unfused.
+            HexagonFusionFallback.disabledFor(ctx, kind) -> android.system.Os.setenv("GGML_HEXAGON_OPFUSION", "0", true)
+            kind == DIT_MODEL_ANIMA -> android.system.Os.setenv("GGML_HEXAGON_OPFUSION", ANIMA_OPFUSION_MASK, true)
+            else -> android.system.Os.unsetenv("GGML_HEXAGON_OPFUSION")
         }
         loadedFacts = buildString {
             append("kind=").append(kind)

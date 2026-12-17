@@ -262,6 +262,7 @@ internal object AuraImages {
             val ready = CompletableDeferred<IImageService>()
             val disconnected = CompletableDeferred<Unit>()
             val connectionStartedAt = System.currentTimeMillis()
+            val exitRecorded = java.util.concurrent.atomic.AtomicBoolean(false)
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
                     AppLog.write(Log.INFO, AURA_TAG, "Image service connected component=$name binder=${binder != null}")
@@ -270,6 +271,12 @@ internal object AuraImages {
                 }
                 override fun onServiceDisconnected(name: ComponentName?) {
                     AppLog.write(Log.ERROR, AURA_TAG, "Image service disconnected component=$name")
+                    // onBindingDied repeats this callback; record the exit only once.
+                    if (!exitRecorded.compareAndSet(false, true)) {
+                        ready.completeExceptionally(AuraImageException(AuraImageFailure.SERVICE_UNAVAILABLE))
+                        disconnected.complete(Unit)
+                        return
+                    }
                     runCatching {
                         val imageProcessName = "${app.packageName}:image"
                         val exit = app.getSystemService(ActivityManager::class.java)
@@ -316,6 +323,11 @@ internal object AuraImages {
                                         logcat.waitFor()
                                         if (lines.isNotEmpty()) {
                                             AppLog.write(Log.ERROR, AURA_TAG, "Image process log before it ended:\n" + lines.joinToString("\n"))
+                                        }
+                                        if (lines.any { it.contains("VTCM-TOO-SMALL") } &&
+                                            com.mrj.fancyai.sd.HexagonFusionFallback.learn(app)
+                                        ) {
+                                            AppLog.write(Log.WARN, AURA_TAG, "NPU ran out of VTCM; this model type now runs with op fusion off")
                                         }
                                     }
                                 }
