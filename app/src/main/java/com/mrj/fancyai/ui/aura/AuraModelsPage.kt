@@ -16,7 +16,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.mrj.fancyai.ui.kit.AppDialog
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -122,6 +131,17 @@ private fun AuraController.DownloadModelsSection() {
         }
         val actionEnabled = (state.operation == null) && !state.generating
         val context = LocalContext.current
+        var catalogOpen by remember { mutableStateOf(false) }
+        Button(
+            onClick = { catalogOpen = true },
+            enabled = actionEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.aura_catalog_button))
+        }
+        if (catalogOpen) {
+            NpuCatalogDialog(onDismiss = { catalogOpen = false })
+        }
         AuraDownloadRow(
             installed = state.models.any { it.file.name == STARTER_IMAGE_MODEL_ID },
             buttonText = stringResource(
@@ -223,6 +243,93 @@ private fun AuraController.DownloadModelsSection() {
             onDownload = { installUpscalerModel() },
         )
     }
+}
+
+@Composable
+private fun AuraController.NpuCatalogDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var kind by remember { mutableStateOf(NpuCatalogKind.SD15) }
+    val installedNames = state.models.map { it.file.name }.toSet()
+    AppDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_done)) }
+        },
+        title = { Text(stringResource(R.string.aura_catalog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.aura_catalog_note, npuSd15Variant),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NpuCatalogKind.entries.forEach { option ->
+                        FilterChip(
+                            selected = kind == option,
+                            onClick = { kind = option },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        when (option) {
+                                            NpuCatalogKind.SD15 -> R.string.aura_catalog_sd15
+                                            NpuCatalogKind.SDXL -> R.string.aura_catalog_sdxl
+                                            NpuCatalogKind.CPU -> R.string.aura_catalog_cpu
+                                        },
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
+                if (kind == NpuCatalogKind.SDXL && !npuSdxlSupported) {
+                    Text(
+                        stringResource(R.string.aura_catalog_sdxl_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Danger,
+                    )
+                }
+                val entries = NPU_CATALOG.filter { it.kind == kind }
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 420.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(entries, key = { it.url }) { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    Formatter.formatShortFileSize(context, entry.bytes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (entry.folderName in installedNames) {
+                                Text(
+                                    stringResource(R.string.aura_catalog_installed),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        installNpuCatalogModel(entry)
+                                        onDismiss()
+                                    },
+                                    enabled = state.operation == null && !state.generating,
+                                ) {
+                                    Text(stringResource(R.string.aura_catalog_download))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
