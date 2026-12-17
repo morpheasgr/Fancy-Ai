@@ -155,4 +155,6 @@ skills-lock.json
 !/tools/dit_engine/patches/*.patch
 /tools/dit_engine/src/
 /tools/dit_engine/build*/
-/tools/llama_tts/src/
+!/tools/llama_tts/
+/tools/llama_tts/*
+!/tools/llama_tts/fetch-source.sh
