@@ -81,6 +81,10 @@ internal data class LocalVideoModel(
     /** Wan 2.2 A14B comes as separate text-to-video and image-to-video models. */
     val isA14bI2v: Boolean get() = isA14b && lowerName.contains("i2v")
 
+    /** Image-to-video-only models: from text alone their first frame comes from the image model. */
+    val needsFirstFrame: Boolean
+        get() = isA14bI2v || (family == LocalVideoFamily.HUNYUAN && supportsStartImage)
+
     /** Wan 5B and H3 take a start image in the same model (H3 encodes it as the frame-0 keyframe). */
     val supportsStartImage: Boolean
         get() = when (family) {
@@ -232,7 +236,7 @@ internal object LocalVideoModels {
             id = "wan22_i2v_a14b",
             name = "Wan 2.2 14B I2V Lightning",
             family = LocalVideoFamily.WAN,
-            summary = "Picture to video on the big Wan, 4-step distilled experts, 16 fps. Needs a 12 GB phone.",
+            summary = "Picture to video on the big Wan, 4-step distilled experts, 16 fps. From text alone, the image tab's model draws the first frame. Needs a 12 GB phone.",
             licenseUrl = "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B",
             files = listOf(
                 "dit.gguf" to (A14B_I2V + "low_noise/wan2.2_i2v_A14b_low_noise_lightx2v_4step-Q4_0.gguf" to 8_567_937_664L),
@@ -274,7 +278,7 @@ internal object LocalVideoModels {
             id = "hunyuan15_i2v_480p",
             name = "HunyuanVideo 1.5 I2V CFG distilled",
             family = LocalVideoFamily.HUNYUAN,
-            summary = "8B picture to video at 480p, no CFG pass, 24 fps. Slow; needs a 16 GB phone.",
+            summary = "8B picture to video at 480p, no CFG pass, 24 fps. From text alone, the image tab's model draws the first frame. Slow; needs a 16 GB phone.",
             licenseUrl = "https://huggingface.co/tencent/HunyuanVideo-1.5/blob/main/LICENSE",
             files = listOf(
                 "dit.gguf" to (HF + "jayn7/HunyuanVideo-1.5_I2V_480p-GGUF/resolve/f7b0990f99550d3bb65dc7285dd7a39436ae5362/480p_distilled/hunyuanvideo1.5_480p_i2v_cfg_distilled-Q4_K_M.gguf" to 5_090_407_648L),

@@ -6,6 +6,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.mrj.fancyai.service.llm.generatePromptImage
 import android.os.SystemClock
 import android.text.format.DateUtils
 import android.util.Log
@@ -416,8 +417,19 @@ internal class VideoController(
             try {
                 val dir = File(File(app.filesDir, MEDIA_DIRECTORY), GENERATED_DIRECTORY).apply { mkdirs() }
                 val targetFile = File(dir, "video-${System.currentTimeMillis()}.mp4")
+                // Image-to-video-only models (Wan 14B I2V, Hunyuan I2V) make their first frame with the
+                // image tab's current model when no picture is given, as Nightmare does for its 14B.
+                val firstFrame = if (request.startImage == null && model.needsFirstFrame) {
+                    generatePromptImage(
+                        app, prompt, freshSeed = !state.seedLocked, characterId = null, archive = false,
+                        onPreview = { preview ->
+                            if (state.generating && preview != null) state = state.copy(localPreview = preview)
+                        },
+                        onProgress = { percent -> if (state.generating) state = state.copy(localProgress = percent / 10) },
+                    )
+                } else null
                 val result = LocalVideoGenerator.generate(
-                    app, request, targetFile,
+                    app, firstFrame?.let { request.copy(startImage = it) } ?: request, targetFile,
                     onProgress = { percent ->
                         scope.launch(Dispatchers.Main) {
                             if (state.generating) state = state.copy(localProgress = percent)
