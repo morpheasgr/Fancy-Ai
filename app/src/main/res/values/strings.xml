@@ -565,7 +565,7 @@
     <string name="chat_terminal_key_down" translatable="false">↓</string>
 
     <string name="home_app_video_generation">Video Generation</string>
-    <string name="video_eyebrow">CLOUD VIDEO STUDIO</string>
+    <string name="video_eyebrow">VIDEO STUDIO</string>
     <string name="video_choose_model">Choose a video model</string>
     <string name="video_provider_section">PROVIDER</string>
     <string name="video_frames_section">FRAMES (OPTIONAL)</string>
