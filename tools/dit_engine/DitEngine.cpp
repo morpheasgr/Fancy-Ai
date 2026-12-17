@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -111,6 +112,12 @@ void forward_progress(int step, int steps, float time, void *) {
   // sampling steps is tile progress, not sampling, and would jump the bar ahead.
   if (g_active.video && g_active.sampling_steps > 0 && steps > g_active.sampling_steps) return;
   const int routed_steps = (steps > 0) ? steps : g_active.sampling_steps;
+  if (g_active.video && g_log_cb && step > 0) {
+    // One line per denoising step, so a slow clip's log shows where the time went.
+    char line[96];
+    std::snprintf(line, sizeof(line), "video sampling step %d/%d took %.1f s\n", step, routed_steps, time);
+    g_log_cb(static_cast<int>(SD_LOG_INFO), line, g_log_user_data);
+  }
   if (!g_active.progress(step, routed_steps, time, g_active.user_data)) {
     g_active.cancelled.store(true, std::memory_order_release);
     if (g_active.ctx && g_active.ctx->sd) sd_cancel_generation(g_active.ctx->sd, SD_CANCEL_ALL);
