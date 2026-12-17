@@ -1416,6 +1416,26 @@ private fun LocalVideoParameters(controller: VideoController) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (state.localUnredactedSupported) {
+        CompactSwitchRow(
+            title = stringResource(R.string.video_local_unredacted),
+            summary = stringResource(R.string.video_local_unredacted_summary),
+            checked = state.localUnredacted,
+            onCheckedChange = controller::updateLocalUnredacted,
+            enabled = !state.generating && state.localDownloading == null,
+        )
+        if (state.localDownloading == LOCAL_UNREDACTED_ID) {
+            LinearProgressIndicator(
+                progress = { state.localDownloadProgress },
+                color = Accent,
+                trackColor = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+            )
+            TextButton(onClick = controller::cancelLocalDownload) {
+                Text(stringResource(R.string.video_local_download_cancel, (state.localDownloadProgress * 100).toInt()), color = AccentSoft)
+            }
+        }
+    }
     LocalVideoLoraSection(controller)
 }
 

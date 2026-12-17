@@ -584,6 +584,8 @@
     <string name="video_provider_on_device">On device</string>
     <string name="video_local_summary">Runs Wan 2.2 or MiniMax H3 on this phone with the DiT engine. No account, nothing leaves the device.</string>
     <string name="video_local_link_folder">Link model folder</string>
+    <string name="video_local_unredacted">Uncensored text encoder</string>
+    <string name="video_local_unredacted_summary">Reads the prompt with Qwen3-VL 4B Unredacted instead of the stock Qwen3-VL 4B (a one-time 2.4 GB download, shared by MiniMax H3 and LingBot). Experimental: H3\'s ClipProj adapter was trained on the stock encoder.</string>
     <string name="video_local_import_files">Install model from files</string>
     <string name="video_local_import_note">Pick all of a model\'s files at once: the diffusion GGUF (both high- and low-noise files for Wan 14B), the text encoder (umt5 for Wan; Qwen3-VL and ClipProj for H3; Qwen3-VL for LingBot; Qwen2.5-VL and ByT5 for HunyuanVideo) and the VAE or taew decoder. They are copied into the app. A Wan model without umt5 borrows it from an installed Wan.</string>
     <string name="video_local_importing">Copying model files… %1$d%%</string>

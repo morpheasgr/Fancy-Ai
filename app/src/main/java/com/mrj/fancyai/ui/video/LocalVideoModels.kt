@@ -64,6 +64,12 @@ internal data class LocalVideoModel(
     /** 0 keeps the engine's per-model default. */
     val flowShift: Float get() = if (family == LocalVideoFamily.WAN && !isA14b && !isDistilled) 3f else 0f
 
+    /** Families whose text encoder is Qwen3-VL 4B, which the unredacted fine-tune can replace. */
+    val supportsUnredacted: Boolean
+        get() = family == LocalVideoFamily.MINIMAX_H3 || family == LocalVideoFamily.LINGBOT
+
+    val usesUnredacted: Boolean get() = File(dir, LocalVideoModels.UNREDACTED_MARKER).exists()
+
     /** MiniMax H3 Reference (Ref2VA): the picture is a subject reference, not the first frame. */
     val isH3Reference: Boolean
         get() = family == LocalVideoFamily.MINIMAX_H3 && (
@@ -153,6 +159,28 @@ internal data class LocalVideoLoraFile(
 internal object LocalVideoModels {
     const val WAN_HIGH_DIT = "dit_high.gguf"
     const val H3_REFERENCE_MARKER = "H3REF"
+    const val UNREDACTED_MARKER = "UNREDACTED"
+    const val UNREDACTED_BYTES = 2_369_548_000L
+    private const val UNREDACTED_URL = "https://huggingface.co/AbrahamPJ/qwen3-vl-4b-unredacted-max-q4_0-gguf/resolve/" +
+        "cbb71fe03b897d11e552318d743357dfdc00d59e/Qwen3-VL-4B-Instruct-Unredacted-MAX.Q4_0.gguf"
+
+    /** The uncensored Qwen3-VL 4B (prithivMLmods' Unredacted-MAX, Apache 2.0), shared by every model using it. */
+    fun unredactedEncoder(context: Context): File = File(File(root(context), ".encoders"), "qwen3-vl-4b-unredacted.gguf")
+
+    fun unredactedInstalled(context: Context): Boolean = unredactedEncoder(context).let { it.isFile && it.length() == UNREDACTED_BYTES }
+
+    suspend fun downloadUnredacted(context: Context, onProgress: (Float) -> Unit) {
+        val target = unredactedEncoder(context)
+        if (unredactedInstalled(context)) return
+        downloadFile(context, UNREDACTED_URL, target, expectedSize = UNREDACTED_BYTES) { done, _ ->
+            onProgress((done.toFloat() / UNREDACTED_BYTES).coerceIn(0f, 1f))
+        }
+    }
+
+    fun setUnredacted(model: LocalVideoModel, enabled: Boolean) {
+        val marker = File(model.dir, UNREDACTED_MARKER)
+        if (enabled) marker.writeText("") else marker.delete()
+    }
     private const val LINK_FILE = ".linkdir"
     private const val HF = "https://huggingface.co/"
     private const val UMT5_URL = HF + "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf"

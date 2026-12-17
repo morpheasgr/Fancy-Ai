@@ -274,6 +274,39 @@ internal class VideoController(
         }
     }
 
+    /** Switches the selected model's text encoder; the first switch on downloads the encoder (2.4 GB). */
+    fun updateLocalUnredacted(enabled: Boolean) {
+        val id = state.selectedModel?.id ?: return
+        val model = LocalVideoModels.find(app, id) ?: return
+        if (!enabled || LocalVideoModels.unredactedInstalled(app)) {
+            LocalVideoModels.setUnredacted(model, enabled)
+            state = state.copy(localUnredacted = enabled)
+            return
+        }
+        if (downloadJob?.isActive == true) return
+        state = state.copy(localDownloading = LOCAL_UNREDACTED_ID, localDownloadProgress = 0f, modelsError = null)
+        downloadJob = scope.launch {
+            try {
+                LocalVideoModels.downloadUnredacted(app) { progress ->
+                    scope.launch(Dispatchers.Main) {
+                        if (state.localDownloading == LOCAL_UNREDACTED_ID) state = state.copy(localDownloadProgress = progress)
+                    }
+                }
+                LocalVideoModels.setUnredacted(model, true)
+                state = state.copy(localDownloading = null, localUnredacted = true)
+            } catch (cancelled: CancellationException) {
+                state = state.copy(localDownloading = null)
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, VIDEO_TAG, "Unredacted encoder download failed", failure)
+                state = state.copy(
+                    localDownloading = null,
+                    modelsError = failure.message ?: app.getString(R.string.video_local_download_failed),
+                )
+            }
+        }
+    }
+
     fun cancelLocalDownload() {
         downloadJob?.cancel()
         downloadJob = null
@@ -329,6 +362,8 @@ internal class VideoController(
             localLoraFamily = model.loraFamily,
             localLoraExperts = model.isA14b,
             localLoras = VideoLoras.list(app, model.loraFamily),
+            localUnredactedSupported = model.supportsUnredacted,
+            localUnredacted = model.usesUnredacted && LocalVideoModels.unredactedInstalled(app),
         )
         // Sizes left over from a cloud model rarely suit a phone; start from the model's own.
         val w = state.width.toIntOrNull()
@@ -893,3 +928,4 @@ internal class VideoController(
 }
 
 internal const val LOCAL_IMPORT_ID = "__import__"
+internal const val LOCAL_UNREDACTED_ID = "__unredacted__"

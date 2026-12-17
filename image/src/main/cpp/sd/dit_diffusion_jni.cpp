@@ -910,6 +910,16 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             closedir(dir);
             return found;
         };
+        // An "UNREDACTED" marker swaps Qwen3-VL 4B for its uncensored fine-tune, kept once in
+        // video_models/.encoders and shared by MiniMax H3 and LingBot.
+        std::string unredactedEncoder;
+        if (access((modelDir + "/UNREDACTED").c_str(), F_OK) == 0) {
+            const size_t slash = modelDir.find_last_of('/');
+            if (slash != std::string::npos) {
+                const std::string candidate = modelDir.substr(0, slash) + "/.encoders/qwen3-vl-4b-unredacted.gguf";
+                if (access(candidate.c_str(), F_OK) == 0) unredactedEncoder = candidate;
+            }
+        }
         diffModelPath = firstExisting({videoDir + "/dit.gguf", videoDir + "/dit.safetensors",
                                        videoDir + "/dit_low.gguf"});
         highNoisePath = firstExisting({videoDir + "/dit_high.gguf", videoDir + "/dit_high.safetensors"});
@@ -927,7 +937,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             unsetenv("FANCY_H3_TEXT_ADAPTER");
             if (modelKind == DIT_MODEL_LINGBOT) {
                 t5Path.clear();
-                llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder,
+                llmPath = firstExisting({unredactedEncoder, videoDir + "/llm.gguf", linkEncoder,
                                          kreaDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf"});
             } else {
                 llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder});
@@ -950,7 +960,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             t5Path.clear();
             // H3 reads a small Qwen3-VL through a ClipProj adapter; the 4B is Krea 2's encoder,
             // so an installed Krea 2 can lend it when the folder has none.
-            llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder,
+            llmPath = firstExisting({unredactedEncoder, videoDir + "/llm.gguf", linkEncoder,
                                      kreaDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf"});
             audioVaePath = firstExisting({videoDir + "/audio_vae.safetensors", videoDir + "/audio_vae.gguf"});
             // H3 Reference: the Ref2VA DiT reads the picture through Qwen3-VL's vision tower.

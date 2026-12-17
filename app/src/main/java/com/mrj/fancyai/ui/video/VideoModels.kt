@@ -234,6 +234,9 @@ internal data class VideoStudioState(
     val localLoraFamily: VideoLoraFamily? = null,
     val localLoraExperts: Boolean = false,
     val localLoraImporting: Boolean = false,
+    /** The selected model reads Qwen3-VL 4B and may use the unredacted fine-tune instead. */
+    val localUnredactedSupported: Boolean = false,
+    val localUnredacted: Boolean = false,
     val localDownloading: String? = null,
     val localDownloadProgress: Float = 0f,
     val localInstalled: Set<String> = emptySet(),
