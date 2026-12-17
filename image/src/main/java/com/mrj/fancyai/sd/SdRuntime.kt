@@ -478,6 +478,9 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         } else {
             android.system.Os.unsetenv("GGML_HEXAGON_NHVX")
         }
+        // Video models stream their weights every step: load the next layer group while the NPU runs
+        // the current one. Still models keep the plain sequential loads until this has proven itself.
+        android.system.Os.setenv("DIT_SEG_PRELOAD", if (kind in DIT_VIDEO_KINDS) "1" else "0", true)
         HexagonFusionFallback.markLoading(ctx, kind)
         when {
             // A model type that ran out of NPU fast memory (VTCM) on this phone runs unfused.

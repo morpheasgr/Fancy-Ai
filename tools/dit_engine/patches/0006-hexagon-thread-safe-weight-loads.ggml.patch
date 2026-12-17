@@ -1,0 +1,63 @@
+--- a/src/ggml-hexagon/ggml-hexagon.cpp	2026-12-17 19:04:17.121022634 +0000
++++ b/src/ggml-hexagon/ggml-hexagon.cpp	2026-12-17 19:04:17.122564548 +0000
+@@ -457,6 +457,9 @@
+ 
+     mutable std::unordered_set<const ggml_tensor *> needs_repack;
+     mutable std::unordered_map<const ggml_tensor *, std::pair<uint32_t, uint32_t>> conv2d_weights;
++    // Guards needs_repack and conv2d_weights: weights can be loaded (init_tensor) on one thread
++    // while a graph is planned or executed on another.
++    mutable std::mutex weight_meta_mutex;
+ 
+     ggml_hexagon_mdev_group                mdev;
+     ggml_backend_dev_t                     dev       = nullptr;
+@@ -741,6 +744,7 @@
+     sbuf->tensor_extra.push_back(extra);
+ 
+     tensor->extra = extra;
++    std::lock_guard<std::mutex> weight_meta_lock(sess->weight_meta_mutex);
+     auto conv = sess->conv2d_weights.find(tensor);
+     if (conv != sess->conv2d_weights.end()) {
+         extra->flags |= GGML_HEXAGON_TENSOR_CONV2D;
+@@ -1910,6 +1914,7 @@
+             conv_oc = extra->conv_oc;
+         }
+     } else {
++        std::lock_guard<std::mutex> weight_meta_lock(sess->weight_meta_mutex);
+         const auto conv = sess->conv2d_weights.find(t);
+         if (conv != sess->conv2d_weights.end()) {
+             conv_ic = conv->second.first;
+@@ -5093,7 +5098,7 @@
+             }
+ 
+             if (!src0->buffer) {
+-                sess->needs_repack.insert(src0);
++                { std::lock_guard<std::mutex> weight_meta_lock(sess->weight_meta_mutex); sess->needs_repack.insert(src0); }
+             }
+             break;
+ 
+@@ -5165,7 +5170,7 @@
+         return false;
+     }
+     if (!src0->buffer) {
+-        sess->needs_repack.insert(src0);
++        { std::lock_guard<std::mutex> weight_meta_lock(sess->weight_meta_mutex); sess->needs_repack.insert(src0); }
+     }
+ 
+     struct htp_mm_kernel_params kparams;
+@@ -5194,7 +5199,7 @@
+             }
+ 
+             if (!src0->buffer) {
+-                sess->needs_repack.insert(src0);
++                { std::lock_guard<std::mutex> weight_meta_lock(sess->weight_meta_mutex); sess->needs_repack.insert(src0); }
+             }
+             break;
+ 
+@@ -5978,6 +5983,7 @@
+     const bool supported = ggml_hexagon_precompute_conv2d_params(sess, op, &kparams) &&
+                            ic % kparams.activation_group_channels == 0;
+     if (supported && kd == 1 && !weight->buffer) {
++        std::lock_guard<std::mutex> weight_meta_lock(sess->weight_meta_mutex);
+         sess->conv2d_weights[weight] = {
+             static_cast<uint32_t>(ic), static_cast<uint32_t>(oc)
+         };

@@ -1,0 +1,289 @@
+diff --git a/src/core/ggml_runner.cpp b/src/core/ggml_runner.cpp
+index c0cc23c..35afb36 100644
+--- a/src/core/ggml_runner.cpp
++++ b/src/core/ggml_runner.cpp
+@@ -4,6 +4,8 @@
+ 
+ #include "core/ggml_extend_backend.h"
+ #include "core/ggml_runner.h"
++
++#include <future>
+ #include "core/ggml_tensor_utils.h"
+ #include "core/layer_split_partition.h"
+ #include "core/segment_graph_bindings.h"
+@@ -948,12 +950,32 @@ std::optional<Tensor<float>> GGMLRunner::execute_graph(ggml_cgraph* graph, int n
+             return std::nullopt;
+         }
+         auto prefetch_requests = memory_requests(measurement.buffers, new_cache_bytes);
+-        if (!prefetch_requests.empty()) {
++        const bool preload     = !prefetch_requests.empty() && weights.wants_preload(index);
++        if (!prefetch_requests.empty() && !preload) {
+             weights.enqueue_next(index, prefetch_requests.front());
+         }
+         LOG_DEBUG("%s executing segment %zu/%zu: %s", get_desc().c_str(),
+                   index + 1, plan.segments.size(), segment.group_name.c_str());
+-        if (!execute_segment(segment_graph, n_threads) ||
++        bool executed = false;
++        if (preload) {
++            // Streamed weights: while this segment executes on a worker thread, this thread reads the
++            // next segment's weights from storage and readies them for the backend. Before, the
++            // backend sat idle for every segment's load.
++            std::future<bool> running = std::async(std::launch::async, [&]() {
++                return execute_segment(segment_graph, n_threads);
++            });
++            const int64_t preload_start = ggml_time_ms();
++            const bool preloaded        = weights.preload_next(index, prefetch_requests.front());
++            const int64_t preload_ms    = ggml_time_ms() - preload_start;
++            executed                    = running.get();
++            const int64_t total_ms      = ggml_time_ms() - preload_start;
++            LOG_DEBUG("%s segment %zu/%zu: next weights %s in %lld ms, segment done after %lld ms",
++                      get_desc().c_str(), index + 1, plan.segments.size(),
++                      preloaded ? "preloaded" : "not preloaded", (long long) preload_ms, (long long) total_ms);
++        } else {
++            executed = execute_segment(segment_graph, n_threads);
++        }
++        if (!executed ||
+             !cache_.capture(segment_graph) ||
+             !cut_cache_.capture(graph, segment, get_desc().c_str())) {
+             return fail_segment("execution or output caching");
+diff --git a/src/core/segment_weight_pipeline.cpp b/src/core/segment_weight_pipeline.cpp
+index 7369b79..920f647 100644
+--- a/src/core/segment_weight_pipeline.cpp
++++ b/src/core/segment_weight_pipeline.cpp
+@@ -36,6 +36,9 @@ namespace sd {
+         if (low_ram_env && (low_ram_env[0] == '1' || low_ram_env[0] == 't' || low_ram_env[0] == 'y')) {
+             low_ram_mode_ = true;
+         }
++        const char* preload_env = getenv("DIT_SEG_PRELOAD");
++        preload_enabled_ = enabled_ && !low_ram_mode_ && plan.segments.size() > 1 &&
++                           !(preload_env && preload_env[0] == '0');
+         segment_params_.resize(plan.segments.size());
+         for (size_t segment_index = 0; segment_index < plan.segments.size(); ++segment_index) {
+             std::unordered_set<ggml_tensor*> seen;
+@@ -51,9 +54,69 @@ namespace sd {
+ 
+     SegmentWeightPipeline::~SegmentWeightPipeline() {
+         segment_end();
++        release_preloaded();
+         clear();
+     }
+ 
++    void SegmentWeightPipeline::release_preloaded() {
++        if (!preloaded_params_.empty()) {
++            if (auto manager = residency_manager_.lock()) {
++                manager->release_compute_backend_params(preloaded_params_);
++            }
++        }
++        preloaded_params_.clear();
++        preloaded_segment_ = SIZE_MAX;
++    }
++
++    bool SegmentWeightPipeline::wants_preload(size_t segment_index) const {
++        if (!preload_enabled_ || !preloaded_params_.empty() || segment_index >= segment_params_.size()) {
++            return false;
++        }
++        const size_t next_segment = next_parameter_segment(segment_index);
++        if (next_segment == SIZE_MAX) {
++            return false;
++        }
++        auto manager = residency_manager_.lock();
++        if (manager == nullptr || manager->prepare_may_run_graphs()) {
++            return false;
++        }
++        return manager->inspect_compute_backend_params(segment_params_[next_segment]).missing_bytes > 0;
++    }
++
++    bool SegmentWeightPipeline::preload_next(size_t segment_index, const DeviceMemoryRequest& request) {
++        if (!wants_preload(segment_index)) {
++            return false;
++        }
++        const size_t next_segment = next_parameter_segment(segment_index);
++        auto manager              = residency_manager_.lock();
++        if (manager == nullptr) {
++            return false;
++        }
++        const auto& params = segment_params_[next_segment];
++
++        DeviceMemoryRequest backend_request = request;
++        backend_request.compute_backend     = compute_backend_;
++        backend_request.owner_id            = owner_id_;
++        // The running segment's weights stay where they are; the next segment's may evict older ones.
++        std::vector<ggml_tensor*> protected_params = segment_params_[segment_index];
++        protected_params.insert(protected_params.end(), params.begin(), params.end());
++        std::vector<ggml_tensor*> required = params;
++        required.insert(required.end(), segment_params_[segment_index].begin(), segment_params_[segment_index].end());
++        if (!manager->ensure_compute_backend_capacity(backend_request, required,
++                                                      preferred_eviction_order(next_segment),
++                                                      protected_params)) {
++            preload_enabled_ = false;  // the budget has no room for two segments; stop trying this run
++            return false;
++        }
++        if (!manager->prepare_params(params)) {
++            preload_enabled_ = false;
++            return false;
++        }
++        preloaded_params_  = params;
++        preloaded_segment_ = next_segment;
++        return true;
++    }
++
+     size_t SegmentWeightPipeline::next_parameter_segment(size_t segment_index) const {
+         for (size_t next = segment_index + 1; next < segment_params_.size(); ++next) {
+             if (!segment_params_[next].empty()) {
+@@ -142,9 +205,12 @@ namespace sd {
+             return segment_params_[segment_index].empty();
+         }
+         if (!manager->prepare_params(segment_params_[segment_index])) {
++            release_preloaded();
+             return false;
+         }
+         pinned_params_ = segment_params_[segment_index];
++        // The preload's pins are no longer needed once the segment's own are taken.
++        release_preloaded();
+         return true;
+     }
+ 
+diff --git a/src/core/segment_weight_pipeline.h b/src/core/segment_weight_pipeline.h
+index 600831f..b294620 100644
+--- a/src/core/segment_weight_pipeline.h
++++ b/src/core/segment_weight_pipeline.h
+@@ -31,6 +31,12 @@ namespace sd {
+         size_t queued_segment_ = SIZE_MAX;
+         bool enabled_          = true;
+         bool low_ram_mode_     = false;
++        // Weights of the next segment, loaded and pinned while the current one executes.
++        std::vector<ggml_tensor*> preloaded_params_;
++        size_t preloaded_segment_ = SIZE_MAX;
++        bool preload_enabled_     = false;
++
++        void release_preloaded();
+ 
+         size_t next_parameter_segment(size_t segment_index) const;
+         std::vector<std::vector<ggml_tensor*>> preferred_eviction_order(size_t segment_index) const;
+@@ -57,6 +63,12 @@ namespace sd {
+         // Prefetch is best effort; segment_start falls back to synchronous loading.
+         void enqueue_next(size_t segment_index,
+                           const DeviceMemoryRequest& request);
++        // True when the segment after `segment_index` has weights that are not on the compute backend,
++        // and preload_next may load them on this thread while the segment executes on another.
++        bool wants_preload(size_t segment_index) const;
++        // Loads and pins the next segment's missing weights. Best effort: on false, segment_start loads
++        // them as before. Must not run graphs, so it is only offered when loading applies no LoRAs.
++        bool preload_next(size_t segment_index, const DeviceMemoryRequest& request);
+     };
+ }
+ 
+diff --git a/src/core/util.cpp b/src/core/util.cpp
+index cca35e3..ef32cca 100644
+--- a/src/core/util.cpp
++++ b/src/core/util.cpp
+@@ -241,6 +241,24 @@ public:
+ #endif
+     }
+ 
++    void prefetch_pages(size_t offset, size_t n) const override {
++#ifdef __linux__
++        if (data_ == nullptr || offset >= size_ || n == 0) {
++            return;
++        }
++        static const size_t page_size = []() {
++            const long ps = sysconf(_SC_PAGESIZE);
++            return ps > 0 ? static_cast<size_t>(ps) : static_cast<size_t>(4096);
++        }();
++        const size_t start = offset & ~(page_size - 1);
++        const size_t end   = std::min(size_, offset + n);
++        madvise(static_cast<uint8_t*>(data_) + start, end - start, MADV_WILLNEED);
++#else
++        SD_UNUSED(offset);
++        SD_UNUSED(n);
++#endif
++    }
++
+     ~MmapWrapperImpl() override {
+ #ifdef __linux__
+         auto cfg_flags = get_mmap_flags();
+diff --git a/src/core/util.h b/src/core/util.h
+index 2cef512..14b0a6c 100644
+--- a/src/core/util.h
++++ b/src/core/util.h
+@@ -65,6 +65,9 @@ public:
+     size_t size() const { return size_; }
+     bool copy_data(void* buf, size_t n, size_t offset) const;
+     virtual void evict_pages(size_t offset, size_t n) const {}
++    // Asks the kernel to start reading this range in the background (large reads instead of
++    // one page fault at a time when the range is first touched).
++    virtual void prefetch_pages(size_t offset, size_t n) const {}
+ 
+ protected:
+     MmapWrapper(void* data, size_t size)
+diff --git a/src/device_residency_manager.h b/src/device_residency_manager.h
+index 0a2a889..504d129 100644
+--- a/src/device_residency_manager.h
++++ b/src/device_residency_manager.h
+@@ -68,6 +68,8 @@ struct DeviceResidencyManager {
+     virtual bool activate_prefetched_params(uintptr_t owner_id,
+                                             const std::vector<ggml_tensor*>& tensors) = 0;
+     virtual void clear_prefetched_params(uintptr_t owner_id)                          = 0;
++    // True when prepare_params may execute graphs (LoRAs merged into weights as they load).
++    virtual bool prepare_may_run_graphs() const { return true; }
+ };
+ 
+ // Transitional alias for model constructors that have not yet adopted the
+diff --git a/src/model_loader.cpp b/src/model_loader.cpp
+index 3eb44bf..b5a6b88 100644
+--- a/src/model_loader.cpp
++++ b/src/model_loader.cpp
+@@ -3,6 +3,7 @@
+ #include <chrono>
+ #include <cinttypes>
+ #include <cstdarg>
++#include <cstring>
+ #include <cstdlib>
+ #include <fstream>
+ #include <functional>
+@@ -1059,6 +1060,14 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+         }
+         last_n_threads = n_threads;
+ 
++        // Streamed weights are re-read every step: have the kernel read the whole set ahead in large
++        // requests while the workers copy, instead of faulting it in page by page.
++        if (mmapped != nullptr && !is_zip) {
++            for (const TensorStorage* tensor_storage : tensors_to_process) {
++                mmapped->prefetch_pages(tensor_storage->offset, tensor_storage->nbytes_to_read());
++            }
++        }
++
+         std::atomic<size_t> tensor_idx(0);
+         std::atomic<bool> failed(false);
+         std::vector<std::thread> workers;
+@@ -1284,7 +1293,17 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+                     if (!is_host_dst) {
+                         t0 = ggml_time_ms();
+ 
+-                        std::lock_guard<std::mutex> lock(backend_tensor_set_mutex);
++                        // Hexagon buffers take distinct tensors from several threads (each set_tensor
++                        // repacks into its own tensor's memory), so the loader threads copy and repack in
++                        // parallel there. Other backends keep the one-at-a-time upload.
++                        const char* dst_buffer_name = ggml_backend_buffer_name(dst_tensor->buffer);
++                        const bool parallel_set     = dst_buffer_name != nullptr &&
++                                                  std::strncmp(dst_buffer_name, "HTP", 3) == 0 &&
++                                                  std::strchr(dst_buffer_name, '-') == nullptr;
++                        std::unique_lock<std::mutex> lock(backend_tensor_set_mutex, std::defer_lock);
++                        if (!parallel_set) {
++                            lock.lock();
++                        }
+                         ggml_backend_tensor_set(dst_tensor, convert_buf, 0, ggml_nbytes(dst_tensor));
+ 
+                         t1 = ggml_time_ms();
+diff --git a/src/model_manager.h b/src/model_manager.h
+index ccd7a5e..15b69ab 100644
+--- a/src/model_manager.h
++++ b/src/model_manager.h
+@@ -267,6 +267,7 @@ public:
+                                        const std::vector<ggml_tensor*>& required_params) const override;
+     bool segmented_compute_enabled() const override { return !segmented_compute_disabled_; }
+     bool prefetch_enabled() const override { return !prefetch_disabled_; }
++    bool prepare_may_run_graphs() const override { return !loras_.empty(); }
+     void release_compute_backend_params(const std::vector<ggml_tensor*>& tensors) override;
+     void evict_compute_backend_params(const std::vector<ggml_tensor*>& tensors) override;
+     WeightResidencyInfo inspect_compute_backend_params(
