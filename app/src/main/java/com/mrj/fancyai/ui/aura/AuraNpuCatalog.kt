@@ -38,6 +38,10 @@ internal data class NpuCatalogEntry(
     val defaultSteps: Int? = null,
     /** A warning shown under the entry (for example a QNN build newer than Fancy's runtime). */
     val note: String? = null,
+    /** Further files the model needs, saved beside the diffusion model (its own VAE, an adapter). */
+    val extras: List<DitBaseFile> = emptyList(),
+    /** Also fetch the uncensored Qwen3-VL 4B into the shared encoder folder, if it is not there yet. */
+    val unredactedEncoder: Boolean = false,
 ) {
     val folderName: String
         get() = SdModel.sanitize(
@@ -50,7 +54,8 @@ internal data class NpuCatalogEntry(
         )
 
     val totalBytes: Long
-        get() = bytes + (ownLora?.size ?: 0L)
+        get() = bytes + (ownLora?.size ?: 0L) + extras.sumOf { it.size } +
+            (if (unredactedEncoder) com.mrj.fancyai.ui.video.LocalVideoModels.UNREDACTED_BYTES else 0L)
 }
 
 /** Folder inside a model folder that holds the LoRA the model is made for (see [ownLoraFile]). */
@@ -115,6 +120,31 @@ private val DIT_CATALOG: List<NpuCatalogEntry> by lazy {
         ),
         family = AuraImportFamily.IDEOGRAM4,
         defaultSteps = 8,
+    ),
+    // MiniMax H3 Image: H3's 20B transformer without the audio half, distilled to 6 steps. It reads
+    // the uncensored Qwen3-VL 4B (shared with MiniMax H3 video) through the ClipProj adapter, and
+    // decodes with its own image VAE.
+    NpuCatalogEntry(
+        name = "MiniMax H3 Image (6 steps)",
+        kind = NpuCatalogKind.DIT,
+        url = "https://huggingface.co/AbrahamPJ/minimax-h3-image-q4_0-gguf/resolve/main/minimax_h3_image_q4_0.gguf",
+        bytes = 11_573_102_144L,
+        ditFileName = "minimax_h3_image_q4_0.gguf",
+        family = AuraImportFamily.H3_IMAGE,
+        defaultSteps = 6,
+        extras = listOf(
+            DitBaseFile(
+                "vae.safetensors",
+                "https://huggingface.co/Comfy-Org/MiniMax-H3-Image/resolve/main/vae/minimax_h3_image_vae_fp16.safetensors",
+                1_168_505_312L,
+            ),
+            DitBaseFile(
+                "clipproj.safetensors",
+                "https://huggingface.co/NicoLab28/ClipProj-MiniMax-H3/resolve/main/mmh3-4b-ClipProj-v3.1.safetensors",
+                26_256_128L,
+            ),
+        ),
+        unredactedEncoder = true,
     ),
     dit("Z-Image Turbo", "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_0.gguf", 3_683_370_944L, AuraImportFamily.ZIT, 8),
     dit("NitroFusion 2 (1-2 steps)", "https://huggingface.co/AbrahamPJ/nightmare-nitrofusion2/resolve/main/nf2-Q4_0.gguf", 3_506_423_872L, AuraImportFamily.ZIT, 2),
@@ -190,6 +220,7 @@ internal fun ditFileFamily(fileName: String): AuraImportFamily? {
     val n = fileName.lowercase()
     return when {
         n.contains("ideogram") -> AuraImportFamily.IDEOGRAM4
+        n.contains("h3") && n.contains("image") -> AuraImportFamily.H3_IMAGE
         n.contains("moss") -> AuraImportFamily.MOSS
         n.contains("krea2") || n.contains("krea_2") -> AuraImportFamily.KREA2
         n.contains("anima") -> AuraImportFamily.ANIMA
@@ -372,6 +403,23 @@ private suspend fun AuraController.installDitCatalogFiles(entry: NpuCatalogEntry
             downloadFile(context = app, url = lora.url, target = file, expectedSize = lora.size, headers = downloadAuthHeaders(app, lora.url)) { read, _ ->
                 operation(downloading, (entry.bytes + read) / total)
             }
+        }
+    }
+    var done = entry.bytes + (entry.ownLora?.size ?: 0L)
+    for (extra in entry.extras) {
+        val file = File(staging, extra.name)
+        if (file.length() != extra.size) {
+            val before = done
+            downloadFile(context = app, url = extra.url, target = file, expectedSize = extra.size, headers = downloadAuthHeaders(app, extra.url)) { read, _ ->
+                operation(downloading, (before + read) / total)
+            }
+        }
+        done += extra.size
+    }
+    if (entry.unredactedEncoder) {
+        val before = done
+        com.mrj.fancyai.ui.video.LocalVideoModels.downloadUnredacted(app) { fraction ->
+            operation(downloading, (before + fraction * com.mrj.fancyai.ui.video.LocalVideoModels.UNREDACTED_BYTES) / total)
         }
     }
     entry.family?.marker?.let { File(staging, it).createNewFile() }

@@ -49,6 +49,8 @@ typedef enum {
   DIT_MODEL_HUNYUAN_VIDEO = 13,
   // Image again: Ideogram 4 (Qwen3-VL-8B encoder, FLUX.2 VAE).
   DIT_MODEL_IDEOGRAM4 = 14,
+  // MiniMax H3 Image (Qwen3-VL-4B through ClipProj, its own image VAE).
+  DIT_MODEL_H3_IMAGE = 15,
 } dit_model_kind;
 
 typedef struct {

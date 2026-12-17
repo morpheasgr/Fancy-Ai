@@ -35,6 +35,7 @@ internal fun linkedFolderFamily(folder: File): AuraImportFamily? {
     val name = folder.name.lowercase()
     return when {
         name.contains("ideogram") -> AuraImportFamily.IDEOGRAM4
+        name.contains("h3") && name.contains("image") -> AuraImportFamily.H3_IMAGE
         name.contains("moss") -> AuraImportFamily.MOSS
         name.contains("krea") -> AuraImportFamily.KREA2
         name.contains("qwen") -> AuraImportFamily.QWEN_21

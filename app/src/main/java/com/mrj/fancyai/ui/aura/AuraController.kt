@@ -47,6 +47,7 @@ internal enum class AuraImportFamily {
     MOSS,
     ANIMA,
     IDEOGRAM4,
+    H3_IMAGE,
     SD15,
     SDXL,
     SDXL_MNN,
@@ -67,6 +68,7 @@ internal enum class AuraImportFamily {
             ZIT -> "norm=f32,bias=f32,scale=f32,pad_token=f32,^cap_embedder\\.0\\.=f32,^(x_embedder|t_embedder|cap_embedder|final_layer|context_refiner|noise_refiner)\\.=f16"
             QWEN_21 -> "norm=f32,bias=f32,scale=f32,^(img_in|txt_in|time_text_embed|modulation|proj_out|norm_out)\\.=f16"
             IDEOGRAM4 -> "norm=f32,bias=f32,scale=f32"
+            H3_IMAGE -> "norm=f32,bias=f32,scale=f32,adaln_t_table=f32,inv_freq=f32,^(video_patch_proj|condition_proj|final_layer)\\.=f16"
             ANIMA -> "norm=f32,bias=f32,scale=f32,^(net\\.)?(x_embedder|t_embedder|final_layer|llm_adapter\\.embed|llm_adapter\\.out_proj)\\.=f16"
             SD15, SDXL, SDXL_MNN, SD15_MNN, SDXL_QNN, SD15_QNN, UPSCALER -> ""
         }
@@ -83,6 +85,7 @@ internal enum class AuraImportFamily {
             MOSS -> "MOSS"
             ANIMA -> "ANIMA"
             IDEOGRAM4 -> "IDEOGRAM"
+            H3_IMAGE -> "H3IMAGE"
             SD15 -> "SD15"
             SDXL -> "SDXL"
             SDXL_MNN, SD15_MNN, SDXL_QNN, SD15_QNN, UPSCALER -> null
@@ -99,6 +102,7 @@ internal enum class AuraImportFamily {
         MOSS -> R.string.aura_import_family_moss
         ANIMA -> R.string.aura_import_family_anima
         IDEOGRAM4 -> R.string.aura_import_family_ideogram4
+        H3_IMAGE -> R.string.aura_import_family_h3_image
         SD15 -> R.string.aura_import_family_sd15
         SDXL -> R.string.aura_import_family_sdxl
         SDXL_MNN -> R.string.aura_import_family_sdxl_mnn
@@ -462,7 +466,17 @@ internal class AuraController(
             val isSd15 = (modelDir?.name?.contains("sd15", ignoreCase = true) == true) ||
                 (modelDir?.name?.contains("sd1.5", ignoreCase = true) == true) ||
                 (modelDir?.let { File(it, "SD15").exists() } == true)
-            if (isIdeogram) {
+            val isH3Image = modelDir?.let { File(it, "H3IMAGE").exists() } == true
+            if (isH3Image) {
+                // Its own image VAE and ClipProj in the folder; Qwen3-VL 4B, uncensored or Krea 2's.
+                val dir = modelDir!!
+                val hasParts = File(dir, "vae.safetensors").isFile &&
+                    (dir.listFiles().orEmpty().any { it.name.contains("clipproj", ignoreCase = true) })
+                val hasEncoder = com.mrj.fancyai.ui.video.LocalVideoModels.unredactedInstalled(app) ||
+                    state.kreaComponentsInstalled || File(dir, "llm.gguf").isFile ||
+                    File(dir, "Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf").isFile
+                if (!hasParts || !hasEncoder) return app.getString(R.string.aura_h3_image_parts_note)
+            } else if (isIdeogram) {
                 // Qwen3-VL-8B from the Qwen components, the FLUX.2 VAE from the DiT base suite or MOSS's.
                 if (!state.qwenComponentsInstalled) return app.getString(R.string.aura_qwen_components_note)
                 if (!state.ditBaseInstalled && !state.mossComponentsInstalled) return app.getString(R.string.aura_dit_base_note)

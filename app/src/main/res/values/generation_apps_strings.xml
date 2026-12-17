@@ -530,7 +530,7 @@
     <string name="browse_components_note">The model runs on the DiT engine and needs its family\'s components row on the Models page (encoder and VAE, once). Q4_0 GGUF files are the fastest on the NPU.</string>
     <string name="browse_civitai_key_note">Many CivitAI downloads need your API key: add it in Settings → General.</string>
     <string name="browse_hf_token_note">Gated Hugging Face repos need your access token: add it in Settings → General.</string>
-    <string name="aura_catalog_dit_note">Q4_0 models for the DiT engine: MOSS, Z-Image, NitroFusion 2, FLUX.2 Klein, FLUX.3 Klein and FLUX.1. Each family also needs its components row below (encoder and VAE, once). The MOSS SFT and Base few-step LoRAs come with them and are applied automatically.</string>
+    <string name="aura_catalog_dit_note">Q4_0 models for the DiT engine: MOSS, Ideogram 4, MiniMax H3 Image, Z-Image, NitroFusion 2, FLUX.2 Klein, FLUX.3 Klein and FLUX.1. Each family also needs its components row below (encoder and VAE, once); MiniMax H3 Image brings its own. The few-step LoRAs for MOSS and Ideogram 4 come with them and are applied automatically.</string>
     <string name="aura_catalog_download">Download</string>
     <string name="aura_catalog_installed">Installed</string>
     <string name="aura_catalog_downloading">Downloading %1$s</string>
@@ -569,6 +569,8 @@
     <string name="aura_import_family_moss" translatable="false">MOSS</string>
     <string name="aura_import_family_anima" translatable="false">Anima</string>
     <string name="aura_import_family_ideogram4" translatable="false">Ideogram 4</string>
+    <string name="aura_import_family_h3_image" translatable="false">MiniMax H3 Image</string>
+    <string name="aura_h3_image_parts_note">MiniMax H3 Image needs vae.safetensors (its image VAE) and a clipproj.safetensors in its folder, plus Qwen3-VL-4B: the uncensored encoder from the video page, or the Krea 2 components. Downloading it from Browse models brings all of them.</string>
     <string name="aura_import_family_sd15" translatable="false">Stable Diffusion 1.5</string>
     <string name="aura_import_family_sdxl" translatable="false">Stable Diffusion XL</string>
     <string name="aura_import_family_sdxl_mnn" translatable="false">SDXL (MNN)</string>

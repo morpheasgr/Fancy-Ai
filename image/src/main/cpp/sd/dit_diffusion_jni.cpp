@@ -765,6 +765,44 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             modelDir + "/Qwen_Qwen3-VL-8B-Instruct-Q4_0.gguf",
             qwenDir + "/Qwen_Qwen3-VL-8B-Instruct-Q4_0.gguf",
         };
+    } else if (modelKind == DIT_MODEL_H3_IMAGE) {
+        // Qwen3-VL 4B read through ClipProj: the uncensored fine-tune MiniMax H3 video shares
+        // (video_models/.encoders), else one in the folder, else Krea 2's.
+        std::string unredacted;
+        if (!sharedDir.empty()) {
+            const size_t slash = sharedDir.find_last_of('/');
+            if (slash != std::string::npos) {
+                unredacted = sharedDir.substr(0, slash) + "/video_models/.encoders/qwen3-vl-4b-unredacted.gguf";
+            }
+        }
+        llmCandidates = {
+            modelDir + "/llm.gguf",
+            unredacted,
+            modelDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf",
+            kreaDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf",
+        };
+        std::string adapter;
+        for (const std::string& dirPath : {linkDir, modelDir}) {
+            if (dirPath.empty() || !adapter.empty()) continue;
+            if (DIR* dir = opendir(dirPath.c_str())) {
+                while (struct dirent* entry = readdir(dir)) {
+                    std::string lower(entry->d_name);
+                    std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+                    if (lower.find("clipproj") != std::string::npos && hasWeightExtension(lower)) {
+                        adapter = dirPath + "/" + entry->d_name;
+                        break;
+                    }
+                }
+                closedir(dir);
+            }
+        }
+        if (adapter.empty()) {
+            gLastError = "MiniMax H3 Image needs clipproj.safetensors in its folder";
+            LOGE("%s", gLastError.c_str());
+            unloadEngineLocked();
+            return JNI_FALSE;
+        }
+        setenv("FANCY_H3_TEXT_ADAPTER", adapter.c_str(), 1);
     } else if (modelKind == DIT_MODEL_QWEN_IMAGE_2_1) {
         llmCandidates = {
             modelDir + "/Qwen_Qwen3-VL-8B-Instruct-Q4_0.gguf",
@@ -850,6 +888,11 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             modelDir + "/vae.safetensors",
             sharedDir + "/vae.safetensors",
             mossDir + "/flux2-vae.safetensors",
+        };
+    } else if (modelKind == DIT_MODEL_H3_IMAGE) {
+        vaeCandidates = {
+            modelDir + "/vae.safetensors",
+            modelDir + "/minimax_h3_image_vae_fp16.safetensors",
         };
     } else if (modelKind == DIT_MODEL_MOSS) {
         vaeCandidates = {
@@ -1334,7 +1377,9 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
     params.seed = seed;
     params.sample_method = samplerChars ? ditSamplerName(samplerChars) : nullptr;
     // Ideogram 4 samples on its own logit-normal schedule (the engine's default for it).
-    params.scheduler = (schedulerChars && gModelKind != DIT_MODEL_IDEOGRAM4) ? ditSchedulerName(schedulerChars) : nullptr;
+    params.scheduler = (schedulerChars && gModelKind != DIT_MODEL_IDEOGRAM4 && gModelKind != DIT_MODEL_H3_IMAGE)
+                           ? ditSchedulerName(schedulerChars)
+                           : nullptr;
     params.init_image_rgb = initRgb.empty() ? nullptr : initRgb.data();
     params.init_width = initW;
     params.init_height = initH;

@@ -257,6 +257,7 @@ internal fun guessImportFamily(baseModel: String, fileName: String): AuraImportF
     val b = baseModel.lowercase()
     return when {
         b.contains("ideogram") -> AuraImportFamily.IDEOGRAM4
+        b.contains("h3") && b.contains("image") -> AuraImportFamily.H3_IMAGE
         b.contains("moss") -> AuraImportFamily.MOSS
         b.contains("krea") -> AuraImportFamily.KREA2
         b.contains("anima") -> AuraImportFamily.ANIMA
@@ -277,6 +278,7 @@ internal fun AuraImportFamily.loraFamily(): AuraLoraFamily? = when (this) {
     AuraImportFamily.MOSS -> AuraLoraFamily.MOSS
     AuraImportFamily.KREA2 -> AuraLoraFamily.KREA2
     AuraImportFamily.IDEOGRAM4 -> AuraLoraFamily.IDEOGRAM4
+    AuraImportFamily.H3_IMAGE -> AuraLoraFamily.H3_IMAGE
     AuraImportFamily.ANIMA -> AuraLoraFamily.ANIMA
     AuraImportFamily.ZIT -> AuraLoraFamily.Z_IMAGE
     AuraImportFamily.SDXL -> AuraLoraFamily.SDXL

@@ -22,6 +22,7 @@ const val DIT_MODEL_MINIMAX_H3 = 11
 const val DIT_MODEL_LINGBOT = 12
 const val DIT_MODEL_HUNYUAN_VIDEO = 13
 const val DIT_MODEL_IDEOGRAM4 = 14
+const val DIT_MODEL_H3_IMAGE = 15
 
 internal val DIT_VIDEO_KINDS = setOf(DIT_MODEL_WAN, DIT_MODEL_MINIMAX_H3, DIT_MODEL_LINGBOT, DIT_MODEL_HUNYUAN_VIDEO)
 internal const val DIT_VIDEO_NHVX = "4"
@@ -295,6 +296,7 @@ private fun detectKindFromGguf(dir: File): Int? {
                     sample.contains("embedders.1") || sample.contains("sdxl") -> DIT_MODEL_SDXL
                     sample.contains("cond_stage_model") || sample.contains("sd1") -> DIT_MODEL_SD15
                     sample.contains("embed_image_indicator") -> DIT_MODEL_IDEOGRAM4
+                    sample.contains("minimax_h3_image") -> DIT_MODEL_H3_IMAGE
                     sample.contains("llm_adapter") -> DIT_MODEL_ANIMA
                     sample.contains("cap_embedder") -> 0
                     sample.contains("double_blocks") || sample.contains("img_in") -> 1
@@ -355,6 +357,7 @@ fun detectVideoModelKind(dir: File): Int? {
 }
 
 fun detectDitModelKind(dir: File): Int {
+    if (File(dir, "H3IMAGE").exists()) return DIT_MODEL_H3_IMAGE
     if (File(dir, "WAN").exists()) return DIT_MODEL_WAN
     if (File(dir, "H3").exists()) return DIT_MODEL_MINIMAX_H3
     if (File(dir, "LINGBOT").exists()) return DIT_MODEL_LINGBOT
@@ -373,6 +376,7 @@ fun detectDitModelKind(dir: File): Int {
 
     val dirName = dir.name.lowercase()
     if (dirName.contains("ideogram")) return DIT_MODEL_IDEOGRAM4
+    if (dirName.contains("h3") && dirName.contains("image")) return DIT_MODEL_H3_IMAGE
     if (dirName.contains("sdxl")) return DIT_MODEL_SDXL
     if (dirName.contains("sd15") || dirName.contains("sd1.5") || dirName.contains("sd-1.5") || dirName.contains("sd_1.5")) return DIT_MODEL_SD15
     if (dirName.contains("z_image") || dirName.contains("zimage") || dirName.contains("zit")) return DIT_MODEL_Z_IMAGE
