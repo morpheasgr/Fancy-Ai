@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# A newer push to the same branch replaces a build still running; releases on main always finish.
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   # write: pushes to main publish the APK as a GitHub release (see the last step).
   contents: write
