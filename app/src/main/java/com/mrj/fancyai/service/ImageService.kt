@@ -282,6 +282,9 @@ class ImageService : Service() {
         }
 
         override fun kill() {
+            // Stop ends this process at once, so keep what the engine logged so far (step times,
+            // ops that ran on the CPU) before it goes.
+            if (generation?.isActive == true) logEngineTimeline()
             android.os.Process.killProcess(android.os.Process.myPid())
         }
     }

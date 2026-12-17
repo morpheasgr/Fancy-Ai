@@ -130,7 +130,7 @@ internal suspend fun ImageService.renderVideo(
 }
 
 /** Copies the video engine's own log (stages and per-step timing) into the app log. */
-private fun logEngineTimeline() {
+internal fun logEngineTimeline() {
     runCatching {
         val logcat = ProcessBuilder(
             "logcat", "-d", "-t", "60000", "--pid=${android.os.Process.myPid()}", "DitDiffusionJni:I", "*:S",
