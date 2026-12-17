@@ -100,6 +100,22 @@ private val DIT_CATALOG: List<NpuCatalogEntry> by lazy {
     ),
     // SFT with the 8-step LoRA merged in before quantizing: no LoRA at run time, so the fastest MOSS.
     moss("MOSS-Image Turbo 8-step", "moss-image-turbo-q4_0-molbal.gguf", 3_328_170_880L, 8, null),
+    // Ideogram 4 with ostris' TurboTime LoRA, applied on every run: the base needs 20+ steps
+    // and a second unconditional model.
+    NpuCatalogEntry(
+        name = "Ideogram 4 (8 steps)",
+        kind = NpuCatalogKind.DIT,
+        url = "https://huggingface.co/leejet/ideogram-4-GGUF/resolve/main/ideogram4-Q4_0.gguf",
+        bytes = 5_643_820_832L,
+        ditFileName = "ideogram4-Q4_0.gguf",
+        ownLora = DitBaseFile(
+            "ideogram_4_turbotime_v1.safetensors",
+            "https://huggingface.co/ostris/ideogram_4_turbotime_lora/resolve/main/ideogram_4_turbotime_v1.safetensors",
+            846_778_576L,
+        ),
+        family = AuraImportFamily.IDEOGRAM4,
+        defaultSteps = 8,
+    ),
     dit("Z-Image Turbo", "https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_0.gguf", 3_683_370_944L, AuraImportFamily.ZIT, 8),
     dit("NitroFusion 2 (1-2 steps)", "https://huggingface.co/AbrahamPJ/nightmare-nitrofusion2/resolve/main/nf2-Q4_0.gguf", 3_506_423_872L, AuraImportFamily.ZIT, 2),
     dit("FLUX.2 Klein 4B", "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/main/flux-2-klein-4b-Q4_0.gguf", 2_460_378_560L, AuraImportFamily.KLEIN_4B, 4),
@@ -173,6 +189,7 @@ private val COMMUNITY_DIT_FILES = listOf(
 internal fun ditFileFamily(fileName: String): AuraImportFamily? {
     val n = fileName.lowercase()
     return when {
+        n.contains("ideogram") -> AuraImportFamily.IDEOGRAM4
         n.contains("moss") -> AuraImportFamily.MOSS
         n.contains("krea2") || n.contains("krea_2") -> AuraImportFamily.KREA2
         n.contains("anima") -> AuraImportFamily.ANIMA
@@ -324,11 +341,15 @@ internal fun ownLoraFile(modelDir: File): File? {
         .firstOrNull { it.isFile && it.length() > 0L && it.name.endsWith(".safetensors", ignoreCase = true) }
         ?.let { return it }
     val linked = File(modelDir, ".linkdir").takeIf { it.isFile }?.readText()?.trim()?.let(::File) ?: return null
-    if (!linked.isDirectory || linkedFolderFamily(linked) != AuraImportFamily.MOSS) return null
-    if (linked.name.contains("turbo", ignoreCase = true)) return null
-    return listOf("lora_latest.safetensors", "dmd8.safetensors")
-        .map { File(linked, it) }
-        .firstOrNull { it.isFile && it.length() > 0L }
+    if (!linked.isDirectory) return null
+    val names = when (linkedFolderFamily(linked)) {
+        AuraImportFamily.MOSS -> if (linked.name.contains("turbo", ignoreCase = true)) emptyList()
+            else listOf("lora_latest.safetensors", "dmd8.safetensors")
+        // Nightmare's Ideogram 4 folder keeps ostris' TurboTime LoRA under this name.
+        AuraImportFamily.IDEOGRAM4 -> listOf("turbotime.safetensors", "ideogram_4_turbotime_v1.safetensors")
+        else -> emptyList()
+    }
+    return names.map { File(linked, it) }.firstOrNull { it.isFile && it.length() > 0L }
 }
 
 /** Downloads a DiT catalog model into a staging folder and moves it into place once whole. */

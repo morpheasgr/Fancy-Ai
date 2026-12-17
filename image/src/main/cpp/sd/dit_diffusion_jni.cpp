@@ -758,6 +758,13 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
             modelDir + "/qwen_3_06b_base.safetensors",
             animaDir + "/qwen_3_06b_base.safetensors",
         };
+    } else if (modelKind == DIT_MODEL_IDEOGRAM4) {
+        // Ideogram 4 reads 13 hidden layers of Qwen3-VL-8B: the Qwen components' encoder.
+        llmCandidates = {
+            findModelEncoder(modelDir),
+            modelDir + "/Qwen_Qwen3-VL-8B-Instruct-Q4_0.gguf",
+            qwenDir + "/Qwen_Qwen3-VL-8B-Instruct-Q4_0.gguf",
+        };
     } else if (modelKind == DIT_MODEL_QWEN_IMAGE_2_1) {
         llmCandidates = {
             modelDir + "/Qwen_Qwen3-VL-8B-Instruct-Q4_0.gguf",
@@ -836,6 +843,13 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         vaeCandidates = {
             modelDir + "/qwen_image_vae.safetensors",
             kreaDir + "/qwen_image_vae.safetensors",
+        };
+    } else if (modelKind == DIT_MODEL_IDEOGRAM4) {
+        // The FLUX.2 VAE: the DiT base suite's, else the MOSS components' copy.
+        vaeCandidates = {
+            modelDir + "/vae.safetensors",
+            sharedDir + "/vae.safetensors",
+            mossDir + "/flux2-vae.safetensors",
         };
     } else if (modelKind == DIT_MODEL_MOSS) {
         vaeCandidates = {
@@ -1319,7 +1333,8 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerate(
     params.guidance = (guidance > 0.0f) ? guidance : distilledGuidanceForKind(gModelKind);
     params.seed = seed;
     params.sample_method = samplerChars ? ditSamplerName(samplerChars) : nullptr;
-    params.scheduler = schedulerChars ? ditSchedulerName(schedulerChars) : nullptr;
+    // Ideogram 4 samples on its own logit-normal schedule (the engine's default for it).
+    params.scheduler = (schedulerChars && gModelKind != DIT_MODEL_IDEOGRAM4) ? ditSchedulerName(schedulerChars) : nullptr;
     params.init_image_rgb = initRgb.empty() ? nullptr : initRgb.data();
     params.init_width = initW;
     params.init_height = initH;

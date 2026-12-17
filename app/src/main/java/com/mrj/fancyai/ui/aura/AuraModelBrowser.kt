@@ -256,6 +256,7 @@ internal object ModelBrowserApi {
 internal fun guessImportFamily(baseModel: String, fileName: String): AuraImportFamily? {
     val b = baseModel.lowercase()
     return when {
+        b.contains("ideogram") -> AuraImportFamily.IDEOGRAM4
         b.contains("moss") -> AuraImportFamily.MOSS
         b.contains("krea") -> AuraImportFamily.KREA2
         b.contains("anima") -> AuraImportFamily.ANIMA
@@ -275,6 +276,7 @@ internal fun guessImportFamily(baseModel: String, fileName: String): AuraImportF
 internal fun AuraImportFamily.loraFamily(): AuraLoraFamily? = when (this) {
     AuraImportFamily.MOSS -> AuraLoraFamily.MOSS
     AuraImportFamily.KREA2 -> AuraLoraFamily.KREA2
+    AuraImportFamily.IDEOGRAM4 -> AuraLoraFamily.IDEOGRAM4
     AuraImportFamily.ANIMA -> AuraLoraFamily.ANIMA
     AuraImportFamily.ZIT -> AuraLoraFamily.Z_IMAGE
     AuraImportFamily.SDXL -> AuraLoraFamily.SDXL
@@ -285,7 +287,7 @@ internal fun AuraImportFamily.loraFamily(): AuraLoraFamily? = when (this) {
 
 /** Families a downloaded checkpoint can be set up as (the DiT engine runs each). */
 internal val BROWSE_CHECKPOINT_FAMILIES = listOf(
-    AuraImportFamily.MOSS, AuraImportFamily.KREA2, AuraImportFamily.KLEIN_4B, AuraImportFamily.KLEIN_9B,
+    AuraImportFamily.MOSS, AuraImportFamily.IDEOGRAM4, AuraImportFamily.KREA2, AuraImportFamily.KLEIN_4B, AuraImportFamily.KLEIN_9B,
     AuraImportFamily.KLEIN_3, AuraImportFamily.ZIT, AuraImportFamily.QWEN_21, AuraImportFamily.FLUX_1,
     AuraImportFamily.ANIMA, AuraImportFamily.SDXL, AuraImportFamily.SD15,
 )

@@ -46,6 +46,7 @@ internal enum class AuraImportFamily {
     FLUX_1,
     MOSS,
     ANIMA,
+    IDEOGRAM4,
     SD15,
     SDXL,
     SDXL_MNN,
@@ -65,6 +66,7 @@ internal enum class AuraImportFamily {
             KLEIN_4B, KLEIN_9B, KLEIN_3 -> "norm=f32,bias=f32,scale=f32,^(img_in|txt_in|time_in|vector_in|guidance_in|final_layer|double_stream_modulation_img|double_stream_modulation_txt|single_stream_modulation)\\.=f16"
             ZIT -> "norm=f32,bias=f32,scale=f32,pad_token=f32,^cap_embedder\\.0\\.=f32,^(x_embedder|t_embedder|cap_embedder|final_layer|context_refiner|noise_refiner)\\.=f16"
             QWEN_21 -> "norm=f32,bias=f32,scale=f32,^(img_in|txt_in|time_text_embed|modulation|proj_out|norm_out)\\.=f16"
+            IDEOGRAM4 -> "norm=f32,bias=f32,scale=f32"
             ANIMA -> "norm=f32,bias=f32,scale=f32,^(net\\.)?(x_embedder|t_embedder|final_layer|llm_adapter\\.embed|llm_adapter\\.out_proj)\\.=f16"
             SD15, SDXL, SDXL_MNN, SD15_MNN, SDXL_QNN, SD15_QNN, UPSCALER -> ""
         }
@@ -80,6 +82,7 @@ internal enum class AuraImportFamily {
             FLUX_1 -> "FLUX1"
             MOSS -> "MOSS"
             ANIMA -> "ANIMA"
+            IDEOGRAM4 -> "IDEOGRAM"
             SD15 -> "SD15"
             SDXL -> "SDXL"
             SDXL_MNN, SD15_MNN, SDXL_QNN, SD15_QNN, UPSCALER -> null
@@ -95,6 +98,7 @@ internal enum class AuraImportFamily {
         FLUX_1 -> R.string.aura_import_family_flux1
         MOSS -> R.string.aura_import_family_moss
         ANIMA -> R.string.aura_import_family_anima
+        IDEOGRAM4 -> R.string.aura_import_family_ideogram4
         SD15 -> R.string.aura_import_family_sd15
         SDXL -> R.string.aura_import_family_sdxl
         SDXL_MNN -> R.string.aura_import_family_sdxl_mnn
@@ -451,12 +455,18 @@ internal class AuraController(
             val isAnima = (modelDir?.name?.contains("anima", ignoreCase = true) == true) ||
                 (modelDir?.let { File(it, "ANIMA").exists() } == true)
             val isKlein3 = modelDir?.let { File(it, "KLEIN3").exists() } == true
+            val isIdeogram = (modelDir?.name?.contains("ideogram", ignoreCase = true) == true) ||
+                (modelDir?.let { File(it, "IDEOGRAM").exists() } == true)
             val isSdxl = (modelDir?.name?.contains("sdxl", ignoreCase = true) == true) ||
                 (modelDir?.let { File(it, "SDXL").exists() } == true)
             val isSd15 = (modelDir?.name?.contains("sd15", ignoreCase = true) == true) ||
                 (modelDir?.name?.contains("sd1.5", ignoreCase = true) == true) ||
                 (modelDir?.let { File(it, "SD15").exists() } == true)
-            if (isKlein3) {
+            if (isIdeogram) {
+                // Qwen3-VL-8B from the Qwen components, the FLUX.2 VAE from the DiT base suite or MOSS's.
+                if (!state.qwenComponentsInstalled) return app.getString(R.string.aura_qwen_components_note)
+                if (!state.ditBaseInstalled && !state.mossComponentsInstalled) return app.getString(R.string.aura_dit_base_note)
+            } else if (isKlein3) {
                 if (!state.kreaComponentsInstalled) return app.getString(R.string.aura_krea_components_note)
                 if (!state.ditBaseInstalled) return app.getString(R.string.aura_dit_base_note)
             } else if (isQwen && !state.qwenComponentsInstalled) {
