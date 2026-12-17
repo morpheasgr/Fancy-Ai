@@ -83,6 +83,8 @@ import com.mrj.fancyai.ui.kit.AppDialog
 import com.mrj.fancyai.ui.settings.ExternalModelPicker
 import com.mrj.fancyai.ui.kit.AppHeader
 import com.mrj.fancyai.ui.kit.CompactSwitchRow
+import kotlin.math.roundToInt
+import com.mrj.fancyai.ui.aura.ValueSlider
 import com.mrj.fancyai.ui.kit.PostInput
 import com.mrj.fancyai.ui.kit.VideoLightbox
 import com.mrj.fancyai.ui.kit.VideoPlayer
@@ -1380,6 +1382,80 @@ private fun LocalVideoParameters(controller: VideoController) {
     }
     Text(
         text = stringResource(R.string.video_local_parameters_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    LocalVideoLoraSection(controller)
+}
+
+@Composable
+private fun LocalVideoLoraSection(controller: VideoController) {
+    val state = controller.state
+    val family = state.localLoraFamily ?: return
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(controller::importLocalLora)
+    }
+    Text(
+        stringResource(R.string.video_lora_title, family.label),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (state.localLoras.isEmpty()) {
+        Text(
+            stringResource(R.string.video_lora_empty),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    state.localLoras.forEach { lora ->
+        Column(Modifier.fillMaxWidth()) {
+            CompactSwitchRow(
+                title = lora.name,
+                summary = stringResource(R.string.video_lora_strength, lora.strength),
+                checked = lora.enabled,
+                onCheckedChange = { controller.updateLocalLora(lora.copy(enabled = it)) },
+            )
+            if (lora.enabled) {
+                ValueSlider(
+                    label = stringResource(R.string.video_lora_strength_label),
+                    value = lora.strength,
+                    valueText = String.format(java.util.Locale.ROOT, "%.2f", lora.strength),
+                    range = -1f..2f,
+                    onValueChange = { controller.updateLocalLora(lora.copy(strength = (it * 20).roundToInt() / 20f)) },
+                )
+                if (state.localLoraExperts) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(
+                            LoraExpert.BOTH to R.string.video_lora_expert_both,
+                            LoraExpert.HIGH to R.string.video_lora_expert_high,
+                            LoraExpert.LOW to R.string.video_lora_expert_low,
+                        ).forEach { (expert, label) ->
+                            FilterChip(
+                                selected = lora.expert == expert,
+                                onClick = { controller.updateLocalLora(lora.copy(expert = expert)) },
+                                label = { Text(stringResource(label)) },
+                            )
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = { controller.deleteLocalLora(lora) }) {
+                Text(stringResource(R.string.video_lora_delete), color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+    OutlinedButton(
+        onClick = { importer.launch(arrayOf("*/*")) },
+        enabled = !state.localLoraImporting && !state.generating,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(if (state.localLoraImporting) R.string.video_lora_importing else R.string.video_lora_import))
+    }
+    Text(
+        stringResource(if (state.localLoraExperts) R.string.video_lora_note_a14b else R.string.video_lora_note),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

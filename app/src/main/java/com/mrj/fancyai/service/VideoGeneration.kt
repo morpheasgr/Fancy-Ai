@@ -46,6 +46,8 @@ internal suspend fun ImageService.renderVideo(
     ditPower: String,
     onProgress: (Int) -> Unit,
     onPreview: ((Bitmap) -> Unit)?,
+    loraPaths: List<String> = emptyList(),
+    loraStrengths: FloatArray = FloatArray(0),
 ): Output {
     val model = privateInput(File(filesDir, VIDEO_MODELS_DIRECTORY), modelDir)
     checkNotNull(detectVideoModelKind(model)) { "${model.name} is not a video model." }
@@ -99,6 +101,8 @@ internal suspend fun ImageService.renderVideo(
             audioFile = audioFile,
             onProgress = samplingProgress,
             onPreview = onPreview,
+            loraPaths = loraPaths,
+            loraStrengths = loraStrengths,
         )
         currentCoroutineContext().ensureActive()
         onProgress(92)
@@ -373,3 +377,6 @@ internal object Mp4Writer {
         return if (samples.isEmpty()) null else EncodedAudio(finalFormat, samples)
     }
 }
+
+/** LoRA path prefix that targets the high-noise expert of Wan 2.2 A14B (the sd.cpp convention). */
+internal const val HIGH_NOISE_LORA = "|high_noise|"

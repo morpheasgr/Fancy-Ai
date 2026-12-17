@@ -229,6 +229,11 @@ internal data class VideoStudioState(
     val localSteps: String = "",
     val localCfg: String = "",
     val localBackend: String = "AUTOMATIC",
+    /** LoRAs of the selected on-device model's kind; the A14B ones pick an expert. */
+    val localLoras: List<VideoLora> = emptyList(),
+    val localLoraFamily: VideoLoraFamily? = null,
+    val localLoraExperts: Boolean = false,
+    val localLoraImporting: Boolean = false,
     val localDownloading: String? = null,
     val localDownloadProgress: Float = 0f,
     val localInstalled: Set<String> = emptySet(),

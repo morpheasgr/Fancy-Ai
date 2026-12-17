@@ -471,10 +471,14 @@ bool engine_generate_video(dit_ctx *ctx, const dit_video_params *params,
   if (params->lora_count > 0 && params->loras) {
     for (int i = 0; i < params->lora_count; ++i) {
       if (params->loras[i].path && params->loras[i].path[0]) {
+        // "|high_noise|<path>" applies to the high-noise expert of Wan 2.2 A14B, as in the sd.cpp CLI.
+        static const char kHighNoise[] = "|high_noise|";
+        const char *path = params->loras[i].path;
+        const bool high = std::strncmp(path, kHighNoise, sizeof(kHighNoise) - 1) == 0;
         sd_lora_t l{};
-        l.path = params->loras[i].path;
+        l.path = high ? path + sizeof(kHighNoise) - 1 : path;
         l.multiplier = params->loras[i].multiplier;
-        l.is_high_noise = false;
+        l.is_high_noise = high;
         sd_loras.push_back(l);
       }
     }

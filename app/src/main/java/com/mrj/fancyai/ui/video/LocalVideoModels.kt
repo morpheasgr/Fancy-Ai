@@ -49,8 +49,12 @@ internal data class LocalVideoModel(
     /** 0 keeps the engine's per-model default. */
     val flowShift: Float get() = if (family == LocalVideoFamily.WAN && !isA14b && !isDistilled) 3f else 0f
 
+    /** Wan 2.2 A14B comes as separate text-to-video and image-to-video models. */
+    val isA14bI2v: Boolean get() = isA14b && lowerName.contains("i2v")
+
+    /** Wan 5B and H3 take a start image in the same model (H3 encodes it as the frame-0 keyframe). */
     val supportsStartImage: Boolean
-        get() = family == LocalVideoFamily.WAN && (!isA14b || lowerName.contains("i2v"))
+        get() = family == LocalVideoFamily.MINIMAX_H3 || !isA14b || isA14bI2v
 
     /** Spatial multiple the latent grid needs. */
     val sizeStep: Int get() = if (family == LocalVideoFamily.MINIMAX_H3) 64 else 32

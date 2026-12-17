@@ -50,6 +50,8 @@ interface IImageService {
         String ditBackend,
         String ditPower,
         boolean livePreview,
+        in List<String> loraPaths,
+        in float[] loraStrengths,
         IImageCallback callback
     );
     void upscale(

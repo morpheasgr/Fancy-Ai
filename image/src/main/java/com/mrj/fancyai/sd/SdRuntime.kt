@@ -528,6 +528,8 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         audioFile: File,
         onProgress: (Int) -> Unit,
         onPreview: ((Bitmap) -> Unit)?,
+        loraPaths: List<String> = emptyList(),
+        loraStrengths: FloatArray = FloatArray(0),
     ): VideoFrames {
         val result = DitDiffusion.nativeGenerateVideo(
             prompt = prompt,
@@ -545,8 +547,8 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
             sampler = sampler,
             scheduler = scheduler,
             cacheMode = "",
-            loraPaths = null,
-            loraStrengths = null,
+            loraPaths = loraPaths.takeIf { it.isNotEmpty() }?.toTypedArray(),
+            loraStrengths = loraStrengths.takeIf { loraPaths.isNotEmpty() },
             framesPath = framesFile.path,
             audioPath = audioFile.path,
             progress = onProgress,

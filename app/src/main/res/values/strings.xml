@@ -679,4 +679,17 @@
     <string name="voice_pack_voxcpm2_detail">Large multilingual model with the most natural speech here. Clones any recorded voice, or designs one from a description in parentheses at the start of the text, such as (A young woman, gentle and warm). Slow, and needs a lot of memory. Apache 2.0 license.</string>
     <string name="voice_llama_default">%1$s voice</string>
     <string name="voice_llama_cloned">%1$s, cloned by %2$s</string>
+    <string name="video_lora_title">LoRAs for %1$s</string>
+    <string name="video_lora_empty">No LoRAs yet. Import a .safetensors LoRA trained for this model.</string>
+    <string name="video_lora_strength">Strength %1$.2f</string>
+    <string name="video_lora_strength_label">Strength</string>
+    <string name="video_lora_expert_both">Both experts</string>
+    <string name="video_lora_expert_high">High noise</string>
+    <string name="video_lora_expert_low">Low noise</string>
+    <string name="video_lora_delete">Delete</string>
+    <string name="video_lora_import">Import LoRA</string>
+    <string name="video_lora_importing">Importing LoRA…</string>
+    <string name="video_lora_import_failed">Could not import the LoRA: %1$s</string>
+    <string name="video_lora_note">LoRAs only work with the model kind they were trained for, so each kind keeps its own list. They work for text-to-video and with a start image.</string>
+    <string name="video_lora_note_a14b">Wan 2.2 A14B LoRAs usually come in pairs: set the high-noise file to High noise and the low-noise file to Low noise. A single-file LoRA (Wan 2.1 style) goes on Both experts. Text-to-video and image-to-video A14B models keep separate lists.</string>
 </resources>

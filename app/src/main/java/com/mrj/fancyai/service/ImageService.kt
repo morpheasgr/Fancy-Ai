@@ -135,9 +135,22 @@ class ImageService : Service() {
             ditBackend: String?,
             ditPower: String?,
             livePreview: Boolean,
+            loraPaths: List<String>?,
+            loraStrengths: FloatArray?,
             callback: IImageCallback?,
         ) {
-            startOperation(callback, steps, cfg, "video frames=$frames", livePreview) { onProgress, onPreview ->
+            // Only LoRAs inside files/loras; "|high_noise|" picks the Wan 2.2 A14B high-noise expert.
+            val validLoras = loraPaths.orEmpty().mapIndexedNotNull { index, entry ->
+                runCatching {
+                    val high = entry.startsWith(HIGH_NOISE_LORA)
+                    val root = File(filesDir, "loras").canonicalFile
+                    val target = File(entry.removePrefix(HIGH_NOISE_LORA)).canonicalFile
+                    if (target.isFile && target.path.startsWith(root.path + File.separator)) {
+                        (if (high) HIGH_NOISE_LORA + target.path else target.path) to (loraStrengths?.getOrNull(index) ?: 1f)
+                    } else null
+                }.getOrNull()
+            }
+            startOperation(callback, steps, cfg, "video frames=$frames loras=${validLoras.size}", livePreview) { onProgress, onPreview ->
                 renderVideo(
                     modelDir = requireNotNull(modelDir),
                     outputPath = requireNotNull(outputPath),
@@ -157,6 +170,8 @@ class ImageService : Service() {
                     ditPower = ditPower.orEmpty(),
                     onProgress = onProgress,
                     onPreview = onPreview,
+                    loraPaths = validLoras.map { it.first },
+                    loraStrengths = validLoras.map { it.second }.toFloatArray(),
                 )
             }
         }

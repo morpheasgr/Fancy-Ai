@@ -269,12 +269,38 @@ internal class VideoController(
         state = state.copy(localBackend = value)
     }
 
+    fun importLocalLora(uri: Uri) {
+        val family = state.localLoraFamily ?: return
+        state = state.copy(localLoraImporting = true, error = null)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { VideoLoras.import(app, uri, family) } }
+            state = state.copy(
+                localLoraImporting = false,
+                localLoras = VideoLoras.list(app, family),
+                error = result.exceptionOrNull()?.let { app.getString(R.string.video_lora_import_failed, it.message.orEmpty()) },
+            )
+        }
+    }
+
+    fun updateLocalLora(lora: VideoLora) {
+        VideoLoras.save(app, lora)
+        state = state.copy(localLoras = state.localLoras.map { if (it.file == lora.file) lora else it })
+    }
+
+    fun deleteLocalLora(lora: VideoLora) {
+        VideoLoras.delete(app, lora)
+        state = state.copy(localLoras = state.localLoras.filterNot { it.file == lora.file })
+    }
+
     private fun loadLocalSettings(id: String) {
         val model = LocalVideoModels.find(app, id) ?: return
         state = state.copy(
             localSteps = preferences.getString("local.$id.steps", null) ?: model.defaultSteps.toString(),
             localCfg = preferences.getString("local.$id.cfg", null) ?: model.defaultCfg.toString(),
             localBackend = preferences.getString("local.backend", "AUTOMATIC") ?: "AUTOMATIC",
+            localLoraFamily = model.loraFamily,
+            localLoraExperts = model.isA14b,
+            localLoras = VideoLoras.list(app, model.loraFamily),
         )
         // Sizes left over from a cloud model rarely suit a phone; start from the model's own.
         val w = state.width.toIntOrNull()
@@ -299,6 +325,7 @@ internal class VideoController(
         }
         val seconds = state.durationSeconds ?: info.defaultDuration ?: 2
         val size = model.sizes.first()
+        val loras = VideoLoras.request(app, model)
         val request = LocalVideoRequest(
             model = model,
             prompt = prompt,
@@ -312,6 +339,8 @@ internal class VideoController(
             withAudio = state.generateAudio,
             backend = state.localBackend,
             startImage = state.firstFrameFile?.takeIf { model.supportsStartImage },
+            loraPaths = loras.first,
+            loraStrengths = loras.second,
         )
         state = state.copy(
             generating = true,

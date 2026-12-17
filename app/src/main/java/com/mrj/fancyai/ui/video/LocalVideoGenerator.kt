@@ -27,6 +27,9 @@ internal data class LocalVideoRequest(
     val withAudio: Boolean,
     val backend: String,
     val startImage: File?,
+    /** Paths in files/loras, "|high_noise|"-prefixed for the Wan 2.2 A14B high-noise expert. */
+    val loraPaths: List<String> = emptyList(),
+    val loraStrengths: List<Float> = emptyList(),
 )
 
 internal data class LocalVideoResult(val width: Int, val height: Int, val frames: Int, val fps: Int)
@@ -108,6 +111,8 @@ internal object LocalVideoGenerator {
                             request.backend,
                             DitPower.MAX.name,
                             onPreview != null,
+                            request.loraPaths,
+                            request.loraStrengths.toFloatArray(),
                             callback,
                         )
                     }.onFailure { failure ->
