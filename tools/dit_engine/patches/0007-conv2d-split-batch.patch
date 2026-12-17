@@ -1,0 +1,43 @@
+diff --git a/src/core/ggml_extend.cpp b/src/core/ggml_extend.cpp
+index d9fd083..9bdf14a 100644
+--- a/src/core/ggml_extend.cpp
++++ b/src/core/ggml_extend.cpp
+@@ -326,7 +326,37 @@ ggml_tensor* ggml_ext_conv_2d(ggml_context* ctx,
+         p1 = 0;
+     }
+ 
+-    if (direct) {
++    static const bool split_batch = []() {
++        const char* env = getenv("SD_CONV2D_SPLIT_BATCH");
++        return env != nullptr && env[0] == '1';
++    }();
++    if (direct && split_batch && x->ne[3] > 1) {
++        // The NPU's direct convolution takes one image at a time and sent batched ones (a tiny video
++        // autoencoder's frames) to the CPU. Convolve each image of the batch, then join them.
++        if (!ggml_is_contiguous(x)) {
++            x = ggml_cont(ctx, x);
++        }
++        std::vector<ggml_tensor*> parts;
++        parts.reserve(x->ne[3]);
++        for (int64_t i = 0; i < x->ne[3]; ++i) {
++            ggml_tensor* xi = ggml_view_4d(ctx, x, x->ne[0], x->ne[1], x->ne[2], 1,
++                                           x->nb[1], x->nb[2], x->nb[3], i * x->nb[3]);
++            parts.push_back(ggml_conv_2d_direct(ctx, w, xi, s0, s1, p0, p1, d0, d1));
++        }
++        // Join pairwise so each frame is copied about log2(batch) times, not once per frame.
++        while (parts.size() > 1) {
++            std::vector<ggml_tensor*> joined;
++            joined.reserve((parts.size() + 1) / 2);
++            for (size_t i = 0; i + 1 < parts.size(); i += 2) {
++                joined.push_back(ggml_concat(ctx, parts[i], parts[i + 1], 3));
++            }
++            if (parts.size() % 2 == 1) {
++                joined.push_back(parts.back());
++            }
++            parts = std::move(joined);
++        }
++        x = parts.front();
++    } else if (direct) {
+         x = ggml_conv_2d_direct(ctx, w, x, s0, s1, p0, p1, d0, d1);
+     } else {
+         x = ggml_conv_2d(ctx, w, x, s0, s1, p0, p1, d0, d1);

@@ -481,6 +481,9 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         // Video models stream their weights every step: load the next layer group while the NPU runs
         // the current one. Still models keep the plain sequential loads until this has proven itself.
         android.system.Os.setenv("DIT_SEG_PRELOAD", if (kind in DIT_VIDEO_KINDS) "1" else "0", true)
+        // A video autoencoder's batched frame convolutions run on the NPU one frame at a time
+        // instead of on the CPU.
+        android.system.Os.setenv("SD_CONV2D_SPLIT_BATCH", if (kind in DIT_VIDEO_KINDS) "1" else "0", true)
         HexagonFusionFallback.markLoading(ctx, kind)
         when {
             // A model type that ran out of NPU fast memory (VTCM) on this phone runs unfused.

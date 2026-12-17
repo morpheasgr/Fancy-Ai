@@ -401,13 +401,18 @@ internal const val HIGH_NOISE_LORA = "|high_noise|"
 /** Stage, timing and error lines of the video engine log (not the per-segment weight loads). */
 internal fun isTimelineLine(line: String): Boolean =
     !line.contains("model_loader.cpp") && !line.contains("model_manager.cpp") && !line.contains("rpcmem") &&
-        !line.contains("rejected by") && !line.contains("executing segment") &&
+        !line.contains("executing segment") &&
         (line.contains(" E ") || line.contains(" W ") ||
         listOf("Progress", "completed", "taking", "generate_video", "sample ", "sampling step", "Video components",
             "decod", "encod", "hwinfo", "budget").any { line.contains(it) })
 
-/** Drops a log line that repeats the message just before it (timestamps aside), so one noisy op can't fill the log. */
+/** Keeps the first line of each error or warning message (timestamps aside), so one noisy op can't fill the log. */
 internal fun dropRepeats(lines: List<String>): List<String> {
     fun message(line: String) = line.substringAfter("] ", line).substringAfter(" - ", line)
-    return lines.filterIndexed { index, line -> index == 0 || message(line) != message(lines[index - 1]) }
+    val seen = HashSet<String>()
+    return lines.filterIndexed { index, line ->
+        val text = message(line)
+        val warning = line.contains(" E ") || line.contains(" W ")
+        if (warning) seen.add(text) else index == 0 || text != message(lines[index - 1])
+    }
 }
