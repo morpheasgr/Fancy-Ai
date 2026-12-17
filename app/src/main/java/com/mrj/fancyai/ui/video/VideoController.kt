@@ -246,6 +246,34 @@ internal class VideoController(
         }
     }
 
+    fun importLocalFiles(uris: List<Uri>) {
+        if (uris.isEmpty() || downloadJob?.isActive == true) return
+        state = state.copy(localDownloading = LOCAL_IMPORT_ID, localDownloadProgress = 0f, modelsError = null)
+        downloadJob = scope.launch {
+            try {
+                val model = withContext(Dispatchers.IO) {
+                    LocalVideoModels.importFiles(app, uris) { progress ->
+                        scope.launch(Dispatchers.Main) {
+                            if (state.localDownloading == LOCAL_IMPORT_ID) state = state.copy(localDownloadProgress = progress)
+                        }
+                    }
+                }
+                saveSelectedModel(VideoProvider.ON_DEVICE, model.toInfo())
+                state = state.copy(localDownloading = null, selectedModel = model.toInfo())
+                refreshLocalModels()
+            } catch (cancelled: CancellationException) {
+                state = state.copy(localDownloading = null)
+                throw cancelled
+            } catch (failure: Exception) {
+                AppLog.write(Log.ERROR, VIDEO_TAG, "Video model import failed", failure)
+                state = state.copy(
+                    localDownloading = null,
+                    modelsError = failure.message ?: app.getString(R.string.video_local_import_failed),
+                )
+            }
+        }
+    }
+
     fun cancelLocalDownload() {
         downloadJob?.cancel()
         downloadJob = null
@@ -863,3 +891,5 @@ internal class VideoController(
         private const val VIDEO_TAG = "VideoGen"
     }
 }
+
+internal const val LOCAL_IMPORT_ID = "__import__"

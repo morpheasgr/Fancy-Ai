@@ -5,6 +5,7 @@ import com.mrj.fancyai.service.VIDEO_MODELS_DIRECTORY
 import com.mrj.fancyai.util.downloadFile
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.ensureActive
 import kotlin.math.roundToInt
 
 /** Families of on-device video models the DiT engine can run. */
@@ -100,14 +101,32 @@ internal data class LocalVideoDownload(
     val summary: String,
     val licenseUrl: String?,
     val files: List<Pair<String, Pair<String, Long>>>,
+    /** LoRAs installed (and switched on) in the model's LoRA folder, e.g. Lightning for 4 steps. */
+    val loras: List<LocalVideoLoraFile> = emptyList(),
+    val loraFamily: VideoLoraFamily? = null,
 ) {
-    val totalBytes: Long get() = files.sumOf { it.second.second }
+    val totalBytes: Long get() = files.sumOf { it.second.second } + loras.sumOf { it.bytes }
 }
+
+internal data class LocalVideoLoraFile(
+    val fileName: String,
+    val url: String,
+    val bytes: Long,
+    val expert: LoraExpert,
+)
 
 internal object LocalVideoModels {
     const val WAN_HIGH_DIT = "dit_high.gguf"
     private const val LINK_FILE = ".linkdir"
     private const val HF = "https://huggingface.co/"
+    private const val UMT5_URL = HF + "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf"
+    private const val UMT5_BYTES = 3_655_145_312L
+    private const val TAEW21_URL =
+        "https://raw.githubusercontent.com/madebyollin/taehv/fa579a9a726b0a55951998d73e309bfdf0abd342/safetensors/taew2_1.safetensors"
+    private const val TAEW21_BYTES = 22_642_902L
+    private const val A14B_T2V = HF + "QuantStack/Wan2.2-T2V-A14B-GGUF/resolve/73eafba53a1a8f29254e4c77f92e74ea27d7cd6f/"
+    private const val A14B_I2V = HF + "jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF/resolve/338fb8eedd8f485c9188cf1b1de541721fc81d66/"
+    private const val A14B_LIGHTNING = HF + "AbrahamPJ/nightmare-wan22-a14b-lightning/resolve/50dc971dfbf308f4d619e96bf857d1508076926a/"
 
     val downloads = listOf(
         LocalVideoDownload(
@@ -118,8 +137,39 @@ internal object LocalVideoModels {
             licenseUrl = "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B",
             files = listOf(
                 "dit.gguf" to (HF + "hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF/resolve/main/Wan2_2-TI2V-5B-Turbo-Q4_0.gguf" to 3_033_897_696L),
-                "umt5.gguf" to (HF + "city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf" to 3_655_145_312L),
+                "umt5.gguf" to (UMT5_URL to UMT5_BYTES),
                 "tae.safetensors" to ("https://raw.githubusercontent.com/madebyollin/taehv/fa579a9a726b0a55951998d73e309bfdf0abd342/safetensors/taew2_2.safetensors" to 22_848_048L),
+            ),
+        ),
+        LocalVideoDownload(
+            id = "wan22_t2v_a14b",
+            name = "Wan 2.2 14B T2V Lightning",
+            family = LocalVideoFamily.WAN,
+            summary = "Text to video on the big Wan (two 14B experts), 4 steps with the Lightning LoRAs, 16 fps. Needs a 12 GB phone.",
+            licenseUrl = "https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B",
+            files = listOf(
+                "dit.gguf" to (A14B_T2V + "LowNoise/Wan2.2-T2V-A14B-LowNoise-Q4_0.gguf" to 8_556_458_496L),
+                WAN_HIGH_DIT to (A14B_T2V + "HighNoise/Wan2.2-T2V-A14B-HighNoise-Q4_0.gguf" to 8_556_458_496L),
+                "umt5.gguf" to (UMT5_URL to UMT5_BYTES),
+                "tae.safetensors" to (TAEW21_URL to TAEW21_BYTES),
+            ),
+            loras = listOf(
+                LocalVideoLoraFile("lightning_high.safetensors", A14B_LIGHTNING + "wan22_t2v_a14b_lightning_high_fp16.safetensors", 613_558_320L, LoraExpert.HIGH),
+                LocalVideoLoraFile("lightning_low.safetensors", A14B_LIGHTNING + "wan22_t2v_a14b_lightning_low_fp16.safetensors", 613_558_320L, LoraExpert.LOW),
+            ),
+            loraFamily = VideoLoraFamily.WAN_A14B_T2V,
+        ),
+        LocalVideoDownload(
+            id = "wan22_i2v_a14b",
+            name = "Wan 2.2 14B I2V Lightning",
+            family = LocalVideoFamily.WAN,
+            summary = "Picture to video on the big Wan, 4-step distilled experts, 16 fps. Needs a 12 GB phone.",
+            licenseUrl = "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B",
+            files = listOf(
+                "dit.gguf" to (A14B_I2V + "low_noise/wan2.2_i2v_A14b_low_noise_lightx2v_4step-Q4_0.gguf" to 8_567_937_664L),
+                WAN_HIGH_DIT to (A14B_I2V + "high_noise_1030/wan2.2_i2v_A14b_high_noise_lightx2v_4step_1030-Q4_0.gguf" to 8_567_937_664L),
+                "umt5.gguf" to (UMT5_URL to UMT5_BYTES),
+                "tae.safetensors" to (TAEW21_URL to TAEW21_BYTES),
             ),
         ),
         LocalVideoDownload(
@@ -207,9 +257,124 @@ internal object LocalVideoModels {
         checkNotNull(read(stub))
     }
 
+    /** Engine file name for a picked weight file, from its own name; null when it is not a weight file. */
+    internal fun roleName(original: String): String? {
+        val lower = original.lowercase(Locale.ROOT)
+        val ext = lower.substringAfterLast('.', "")
+        if (ext != "gguf" && ext != "safetensors") return null
+        return when {
+            lower.contains("clipproj") -> "clipproj.safetensors"
+            lower.contains("audio") && lower.contains("vae") -> "audio_vae.$ext"
+            lower.startsWith("taew") || lower.startsWith("tae.") || lower.contains("_tae") -> "tae.safetensors"
+            lower.contains("vae") -> "vae.$ext"
+            lower.contains("umt5") || lower.startsWith("t5") -> "umt5.$ext"
+            lower.contains("qwen") || lower.startsWith("llm") || lower.contains("-vl-") || lower.contains("_vl_") -> "llm.gguf"
+            Regex("""high[ _-]?noise|(^|[^a-z])high([^a-z]|$)""").containsMatchIn(lower) -> "$WAN_HIGH_DIT".replace("gguf", ext)
+            else -> "dit.$ext"
+        }
+    }
+
+    /**
+     * Copies picked weight files (DiT GGUFs, text encoder, VAE...) into a new model folder, naming
+     * each for the engine. A Wan model without a UMT5 borrows one from another installed Wan model.
+     */
+    suspend fun importFiles(
+        context: Context,
+        uris: List<android.net.Uri>,
+        onProgress: (Float) -> Unit,
+    ): LocalVideoModel {
+        val docs = uris.map { uri -> uri to com.mrj.fancyai.ui.settings.documentInfo(context, uri, "model.gguf") }
+        val roles = docs.map { (uri, doc) ->
+            Triple(uri, doc, requireNotNull(roleName(doc.name)) { "${doc.name} is not a .gguf or .safetensors file." })
+        }
+        roles.groupBy { it.third }.forEach { (role, picked) ->
+            require(picked.size == 1) { "Two files would both be $role: ${picked.joinToString { it.second.name }}" }
+        }
+        val ditDoc = roles.firstOrNull { it.third.startsWith("dit.") }
+            ?: error("Pick the model itself (the diffusion .gguf) with its other files.")
+        val modelName = ditDoc.second.name.substringBeforeLast('.')
+            .replace(Regex("""[-_. ]?(low[ _-]?noise|lownoise)""", RegexOption.IGNORE_CASE), "")
+            .ifBlank { "Video model" }
+        val names = roles.map { it.second.name.lowercase(Locale.ROOT) } + modelName.lowercase(Locale.ROOT)
+        val family = when {
+            roles.any { it.third.startsWith("clipproj") || it.third.startsWith("audio_vae") || it.third == "llm.gguf" } ||
+                names.any { it.contains("minimax") || Regex("(^|[^a-z0-9])h3([^a-z0-9]|$)").containsMatchIn(it) } ->
+                LocalVideoFamily.MINIMAX_H3
+            else -> LocalVideoFamily.WAN
+        }
+        val base = modelName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "video" }
+        val root = root(context).apply { mkdirs() }
+        var dir = File(root, base)
+        var n = 2
+        while (dir.exists()) dir = File(root, "$base($n)").also { n++ }
+        check(dir.mkdirs()) { "Could not create ${dir.path}" }
+        try {
+            val total = roles.sumOf { it.second.size.coerceAtLeast(0L) }.coerceAtLeast(1L)
+            var done = 0L
+            val buffer = ByteArray(1 shl 20)
+            for ((uri, doc, role) in roles) {
+                val target = File(dir, role)
+                val partial = File(dir, ".$role.part")
+                requireNotNull(context.contentResolver.openInputStream(uri)) { "Cannot open ${doc.name}" }.use { input ->
+                    partial.outputStream().use { output ->
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            output.write(buffer, 0, read)
+                            done += read
+                            onProgress((done.toFloat() / total).coerceIn(0f, 1f))
+                        }
+                    }
+                }
+                check(partial.renameTo(target)) { "Could not save ${doc.name}" }
+            }
+            if (family == LocalVideoFamily.WAN && roles.none { it.third.startsWith("umt5") }) {
+                list(context).asSequence()
+                    .filter { it.family == LocalVideoFamily.WAN && it.dir != dir }
+                    .flatMap { model -> model.contents.listFiles().orEmpty().asSequence() }
+                    .firstOrNull { it.isFile && it.name.lowercase(Locale.ROOT).contains("umt5") }
+                    ?.let { source ->
+                        val target = File(dir, "umt5." + source.extension.lowercase(Locale.ROOT))
+                        runCatching { android.system.Os.link(source.absolutePath, target.absolutePath) }
+                            .onFailure { source.copyTo(target, overwrite = true) }
+                    }
+            }
+            missingParts(dir, family)?.let { missing -> error("$modelName is missing $missing. Pick it together with the model.") }
+            File(dir, "NAME").writeText(modelName)
+            File(dir, family.marker).writeText("")
+            return checkNotNull(read(dir))
+        } catch (failure: Throwable) {
+            dir.deleteRecursively()
+            throw failure
+        }
+    }
+
     /** Removes a linked model's stub, or a downloaded model with its weights. */
     fun remove(model: LocalVideoModel) {
         model.dir.deleteRecursively()
+    }
+
+    /** Hard-links a file another downloaded model already has (the shared UMT5 encoder), saving gigabytes. */
+    private fun shareFromSibling(
+        context: Context,
+        download: LocalVideoDownload,
+        name: String,
+        url: String,
+        size: Long,
+        target: File,
+    ): Boolean {
+        val source = downloads.asSequence()
+            .filter { it.id != download.id }
+            .filter { other -> other.files.any { it.first == name && it.second.first == url } }
+            .map { File(File(root(context), it.id), name) }
+            .firstOrNull { it.isFile && it.length() == size }
+            ?: return false
+        return runCatching {
+            target.delete()
+            android.system.Os.link(source.absolutePath, target.absolutePath)
+            target.isFile && target.length() == size
+        }.getOrDefault(false)
     }
 
     fun isDownloaded(context: Context, download: LocalVideoDownload): Boolean {
@@ -229,13 +394,29 @@ internal object LocalVideoModels {
         for ((name, source) in download.files) {
             val (url, size) = source
             val target = File(dir, name)
-            if (!(target.isFile && target.length() == size)) {
+            if (!(target.isFile && target.length() == size) && !shareFromSibling(context, download, name, url, size, target)) {
                 downloadFile(context, url, target, expectedSize = size) { done, _ ->
                     onProgress(((completed + done).toFloat() / total).coerceIn(0f, 1f))
                 }
             }
             completed += size
             onProgress((completed.toFloat() / total).coerceIn(0f, 1f))
+        }
+        val loraFamily = download.loraFamily
+        if (loraFamily != null) {
+            val folder = VideoLoras.directory(context, loraFamily)
+            for (lora in download.loras) {
+                val target = File(folder, lora.fileName)
+                if (!(target.isFile && target.length() == lora.bytes)) {
+                    downloadFile(context, lora.url, target, expectedSize = lora.bytes) { done, _ ->
+                        onProgress(((completed + done).toFloat() / total).coerceIn(0f, 1f))
+                    }
+                }
+                completed += lora.bytes
+                VideoLoras.list(context, loraFamily).firstOrNull { it.file == target }?.let {
+                    VideoLoras.save(context, it.copy(enabled = true, strength = 1f, expert = lora.expert))
+                }
+            }
         }
         File(dir, download.family.marker).writeText("")
         return checkNotNull(read(dir))

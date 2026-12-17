@@ -1234,6 +1234,37 @@ private fun LocalVideoModelsSection(controller: VideoController) {
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    val importFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        controller.importLocalFiles(uris)
+    }
+    OutlinedButton(
+        onClick = { importFiles.launch(arrayOf("*/*")) },
+        enabled = !state.generating && state.localDownloading == null,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(stringResource(R.string.video_local_import_files))
+    }
+    Text(
+        text = stringResource(R.string.video_local_import_note),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (state.localDownloading == LOCAL_IMPORT_ID) {
+        Text(
+            text = stringResource(R.string.video_local_importing, (state.localDownloadProgress * 100).toInt()),
+            style = MaterialTheme.typography.labelMedium,
+            color = AccentSoft,
+        )
+        LinearProgressIndicator(
+            progress = { state.localDownloadProgress },
+            color = Accent,
+            trackColor = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.fillMaxWidth().height(2.dp),
+        )
+        TextButton(onClick = controller::cancelLocalDownload) {
+            Text(stringResource(R.string.action_cancel), color = AccentSoft)
+        }
+    }
     if (showFolderPicker) {
         ExternalModelPicker(
             onDismiss = { showFolderPicker = false },
