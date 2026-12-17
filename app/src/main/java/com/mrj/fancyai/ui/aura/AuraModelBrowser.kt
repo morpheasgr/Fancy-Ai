@@ -29,6 +29,13 @@ internal const val KEY_HF_TOKEN = "download.hf_token"
 internal const val KEY_CIVITAI_KEY = "download.civitai_key"
 private const val BROWSER_TAG = "ModelBrowser"
 private const val CIVITAI = "https://civitai.com"
+/** CivitAI's adult site: the same API and ids, and the host its mature downloads are served from. */
+private const val CIVITAI_RED = "https://civitai.red"
+internal const val KEY_CIVITAI_MATURE = "download.civitai_mature"
+
+/** The CivitAI host the browser uses: civitai.red unless the user turned mature content off. */
+internal fun civitaiHost(context: Context): String =
+    if (context.getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE).getBoolean(KEY_CIVITAI_MATURE, true)) CIVITAI_RED else CIVITAI
 private const val HF = "https://huggingface.co"
 
 /** The Authorization header for [url]'s own site, when the user saved a key for it. */
@@ -36,7 +43,7 @@ internal fun downloadAuthHeaders(context: Context, url: String): Map<String, Str
     val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return emptyMap()
     val prefs = context.getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE)
     val key = when (host) {
-        "civitai.com", "www.civitai.com" -> prefs.getString(KEY_CIVITAI_KEY, "")
+        "civitai.com", "www.civitai.com", "civitai.red", "www.civitai.red" -> prefs.getString(KEY_CIVITAI_KEY, "")
         // With the mirror on, the download goes to hf-mirror.com: never hand it the token.
         "huggingface.co" -> if (prefs.getBoolean(KEY_HF_MIRROR, false)) "" else prefs.getString(KEY_HF_TOKEN, "")
         else -> ""
@@ -88,8 +95,9 @@ internal object ModelBrowserApi {
         val link = text.trim()
         Regex("civitai\\.(?:com|red)/models/(\\d+)").find(link)?.let { match ->
             val version = Regex("modelVersionId=(\\d+)").find(link)?.groupValues?.get(1)
-            val model = JSONObject(get(context, "$CIVITAI/api/v1/models/${match.groupValues[1]}"))
-            val hit = parseCivitaiModel(model) ?: return null
+            val host = if (link.contains("civitai.red")) CIVITAI_RED else civitaiHost(context)
+            val model = JSONObject(get(context, "$host/api/v1/models/${match.groupValues[1]}"))
+            val hit = parseCivitaiModel(model, host) ?: return null
             if (version == null) return hit
             val versionName = model.optJSONArray("modelVersions")?.let { versions ->
                 (0 until versions.length()).map { versions.getJSONObject(it) }
@@ -113,19 +121,20 @@ internal object ModelBrowserApi {
     }
 
     private fun civitaiSearch(context: Context, kind: BrowseKind, query: String, next: String?): BrowsePage {
+        val host = civitaiHost(context)
         val url = next ?: buildString {
-            append("$CIVITAI/api/v1/models?limit=20&nsfw=true&types=")
+            append("$host/api/v1/models?limit=20&nsfw=true&types=")
             append(if (kind == BrowseKind.LORA) "LORA" else "Checkpoint")
             if (query.isNotBlank()) append("&query=").append(enc(query.trim()))
             else append("&sort=").append(enc("Most Downloaded")).append("&period=Month")
         }
         val json = JSONObject(get(context, url))
         val items = json.optJSONArray("items") ?: JSONArray()
-        val hits = (0 until items.length()).mapNotNull { parseCivitaiModel(items.getJSONObject(it)) }
+        val hits = (0 until items.length()).mapNotNull { parseCivitaiModel(items.getJSONObject(it), host) }
         return BrowsePage(hits, json.optJSONObject("metadata")?.optString("nextPage")?.takeIf(String::isNotBlank))
     }
 
-    private fun parseCivitaiModel(m: JSONObject): BrowseHit? {
+    private fun parseCivitaiModel(m: JSONObject, host: String): BrowseHit? {
         val versions = m.optJSONArray("modelVersions") ?: return null
         val files = mutableListOf<BrowseFile>()
         var thumb: String? = null
@@ -147,7 +156,9 @@ internal object ModelBrowserApi {
                 ).joinToString(" ")
                 files += BrowseFile(
                     name = name,
-                    url = f.optString("downloadUrl").ifBlank { "$CIVITAI/api/download/models/${v.optLong("id")}" },
+                    // The API answers with the host it was asked on; keep downloads on the chosen site.
+                    url = f.optString("downloadUrl").ifBlank { "$host/api/download/models/${v.optLong("id")}" }
+                        .replace(CIVITAI, host).replace(CIVITAI_RED, host),
                     bytes = (f.optDouble("sizeKB", 0.0) * 1024).toLong(),
                     label = listOf(v.optString("name"), detail).filter(String::isNotBlank).joinToString(" · "),
                     baseModel = vBase,

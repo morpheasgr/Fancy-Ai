@@ -106,6 +106,9 @@ internal fun AuraController.ModelBrowserDialog(onDismiss: () -> Unit) {
     var files by remember { mutableStateOf<List<BrowseFile>>(emptyList()) }
     var picked by remember { mutableStateOf<BrowseFile?>(null) }
     var family by remember { mutableStateOf<AuraImportFamily?>(null) }
+    var mature by remember {
+        mutableStateOf(context.getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE).getBoolean(KEY_CIVITAI_MATURE, true))
+    }
 
     fun run(append: Boolean) {
         if (loading) return
@@ -178,6 +181,14 @@ internal fun AuraController.ModelBrowserDialog(onDismiss: () -> Unit) {
                         FilterChip(source == BrowseSource.HUGGINGFACE, { source = BrowseSource.HUGGINGFACE; hits.clear(); next = null }, { Text("Hugging Face") })
                         FilterChip(kind == BrowseKind.CHECKPOINT, { kind = BrowseKind.CHECKPOINT; hits.clear(); next = null }, { Text(stringResource(R.string.browse_checkpoints)) })
                         FilterChip(kind == BrowseKind.LORA, { kind = BrowseKind.LORA; hits.clear(); next = null }, { Text(stringResource(R.string.browse_loras)) })
+                        if (source == BrowseSource.CIVITAI) {
+                            FilterChip(mature, {
+                                mature = !mature
+                                context.getSharedPreferences(APP_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(KEY_CIVITAI_MATURE, mature).apply()
+                                hits.clear()
+                                next = null
+                            }, { Text(stringResource(R.string.browse_mature)) })
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(

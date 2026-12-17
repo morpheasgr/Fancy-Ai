@@ -522,6 +522,7 @@
     <string name="browse_query_hint">Search, or paste a link</string>
     <string name="browse_search">Go</string>
     <string name="browse_more">Load more</string>
+    <string name="browse_mature">Mature (civitai.red)</string>
     <string name="browse_no_files">No .safetensors or .gguf files here.</string>
     <string name="browse_pick_family">Set it up as:</string>
     <string name="browse_pick_lora_family">LoRA for:</string>
