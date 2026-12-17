@@ -164,6 +164,8 @@ std::string findVisionModel(const std::string& dirPath) {
     return found;
 }
 
+float gVideoMoeBoundary = 0.0f;
+
 void onDitEngineLog(int level, const char* text, void* /* user_data */) {
     if (!text) return;
     if (level >= 4) {
@@ -923,6 +925,13 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         diffModelPath = firstExisting({videoDir + "/dit.gguf", videoDir + "/dit.safetensors",
                                        videoDir + "/dit_low.gguf"});
         highNoisePath = firstExisting({videoDir + "/dit_high.gguf", videoDir + "/dit_high.safetensors"});
+        {
+            // Wan 2.2 I2V A14B hands over to the low-noise expert at sigma 0.9 (Wan-AI's
+            // config); the engine default 0.875 is the T2V value.
+            std::string lowerDir = videoDir;
+            std::transform(lowerDir.begin(), lowerDir.end(), lowerDir.begin(), ::tolower);
+            gVideoMoeBoundary = (!highNoisePath.empty() && lowerDir.find("i2v") != std::string::npos) ? 0.9f : 0.0f;
+        }
         vaePath = firstExisting({videoDir + "/vae.safetensors", videoDir + "/vae.gguf",
                                  findByKeyword("wan2.2_vae"), findByKeyword("wan_2.1_vae"),
                                  findByKeyword("hunyuanvideo15_vae")});
@@ -1525,6 +1534,7 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerateVideo(
     if (endBitmap) copyBitmapToRgb(env, endBitmap, endRgb, endW, endH);
 
     dit_video_params params{};
+    params.moe_boundary = gVideoMoeBoundary;
     params.prompt = prompt.c_str();
     params.negative_prompt = negativePrompt.c_str();
     params.width = width;

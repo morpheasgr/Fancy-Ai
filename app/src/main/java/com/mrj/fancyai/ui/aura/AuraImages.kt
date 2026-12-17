@@ -302,7 +302,9 @@ internal object AuraImages {
                                     "status=${exit.status} importance=${exit.importance} pssKiB=${exit.pss} rssKiB=${exit.rss} " +
                                     "description=${exit.description.orEmpty()}",
                             )
-                            if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.reason == ApplicationExitInfo.REASON_CRASH) {
+                            if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.reason == ApplicationExitInfo.REASON_CRASH ||
+                                exit.reason == ApplicationExitInfo.REASON_SIGNALED || exit.reason == ApplicationExitInfo.REASON_LOW_MEMORY
+                            ) {
                                 // The crashed process cannot log its own end; the abort message and the
                                 // engine's last lines are still in logcat under its pid.
                                 val pid = exit.pid
@@ -313,7 +315,7 @@ internal object AuraImages {
                                         val lines = logcat.inputStream.bufferedReader().readLines().takeLast(150)
                                         logcat.waitFor()
                                         if (lines.isNotEmpty()) {
-                                            AppLog.write(Log.ERROR, AURA_TAG, "Image process log before the crash:\n" + lines.joinToString("\n"))
+                                            AppLog.write(Log.ERROR, AURA_TAG, "Image process log before it ended:\n" + lines.joinToString("\n"))
                                         }
                                     }
                                 }

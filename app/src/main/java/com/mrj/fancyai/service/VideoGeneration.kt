@@ -125,6 +125,21 @@ internal suspend fun ImageService.renderVideo(
         start?.recycle()
         framesFile.delete()
         audioFile.delete()
+        logEngineTimeline()
+    }
+}
+
+/** Copies the video engine's own log (stages and per-step timing) into the app log. */
+private fun logEngineTimeline() {
+    runCatching {
+        val logcat = ProcessBuilder(
+            "logcat", "-d", "-t", "4000", "--pid=${android.os.Process.myPid()}", "DitDiffusionJni:I", "*:S",
+        ).redirectErrorStream(true).start()
+        val lines = logcat.inputStream.bufferedReader().readLines().takeLast(200)
+        logcat.waitFor()
+        if (lines.isNotEmpty()) {
+            AppLog.write(android.util.Log.INFO, TAG, "Video engine log:\n" + lines.joinToString("\n"))
+        }
     }
 }
 
