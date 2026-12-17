@@ -321,11 +321,11 @@ internal object AuraImages {
                                             .redirectErrorStream(true).start()
                                         val all = logcat.inputStream.bufferedReader().readLines()
                                         logcat.waitFor()
-                                        val timeline = all.filter { com.mrj.fancyai.service.isTimelineLine(it) }.takeLast(250)
+                                        val timeline = com.mrj.fancyai.service.dropRepeats(all.filter { com.mrj.fancyai.service.isTimelineLine(it) }).takeLast(250)
                                         if (timeline.isNotEmpty()) {
                                             AppLog.write(Log.ERROR, AURA_TAG, "Image process timeline:\n" + timeline.joinToString("\n"))
                                         }
-                                        val lines = all.takeLast(150)
+                                        val lines = all.filterNot { com.mrj.fancyai.service.isNpuWaitNoise(it) }.takeLast(150)
                                         if (lines.isNotEmpty()) {
                                             AppLog.write(Log.ERROR, AURA_TAG, "Image process log before it ended:\n" + lines.joinToString("\n"))
                                         }

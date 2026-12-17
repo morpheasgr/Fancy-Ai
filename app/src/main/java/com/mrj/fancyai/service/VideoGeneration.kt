@@ -399,8 +399,12 @@ internal object Mp4Writer {
 internal const val HIGH_NOISE_LORA = "|high_noise|"
 
 /** Stage, timing and error lines of the video engine log (not the per-segment weight loads). */
+/** The NPU queue logs each 1 s wait that ends before its op is done as an error (0xc); it is not one. */
+internal fun isNpuWaitNoise(line: String): Boolean =
+    line.contains("dspqueue_cpu.c") && (line.contains("0xc:") || line.contains("Error 0xc"))
+
 internal fun isTimelineLine(line: String): Boolean =
-    !line.contains("model_loader.cpp") && !line.contains("model_manager.cpp") && !line.contains("rpcmem") &&
+    !isNpuWaitNoise(line) && !line.contains("model_loader.cpp") && !line.contains("model_manager.cpp") && !line.contains("rpcmem") &&
         !line.contains("executing segment") &&
         (line.contains(" E ") || line.contains(" W ") ||
         listOf("Progress", "completed", "taking", "generate_video", "sample ", "sampling step", "Video components",
