@@ -6,6 +6,8 @@
 
 #include "../../image/src/main/cpp/sd/DitEngine.h"
 
+#include "ggml.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -39,6 +41,7 @@ struct ActiveGeneration {
   std::atomic<bool> cancelled{false};
   bool sampling = true;
   int sampling_steps = 0;
+  bool video = false;
 };
 
 ActiveGeneration g_active;
@@ -104,6 +107,9 @@ void forward_progress(int step, int steps, float time, void *) {
     return;
   }
   if (!g_active.progress) return;
+  // VAE tiling reports its tiles through the same callback; a count above the
+  // sampling steps is tile progress, not sampling, and would jump the bar ahead.
+  if (g_active.video && g_active.sampling_steps > 0 && steps > g_active.sampling_steps) return;
   const int routed_steps = (steps > 0) ? steps : g_active.sampling_steps;
   if (!g_active.progress(step, routed_steps, time, g_active.user_data)) {
     g_active.cancelled.store(true, std::memory_order_release);
@@ -363,6 +369,7 @@ bool engine_generate(dit_ctx *ctx, const dit_gen_params *params, dit_progress_cb
     g_active.cancelled.store(false, std::memory_order_release);
     g_active.sampling = true;
     g_active.sampling_steps = sampling_steps;
+    g_active.video = false;
   }
   sd_set_progress_callback(progress ? forward_progress : nullptr, nullptr);
   if (preview && ctx->preview_interval > 0) {
@@ -527,6 +534,7 @@ bool engine_generate_video(dit_ctx *ctx, const dit_video_params *params,
     g_active.cancelled.store(false, std::memory_order_release);
     g_active.sampling = true;
     g_active.sampling_steps = gen.sample_params.sample_steps;
+    g_active.video = true;
   }
   sd_set_progress_callback(progress ? forward_progress : nullptr, nullptr);
   if (preview && ctx->preview_interval > 0) {
@@ -632,10 +640,17 @@ const char *engine_last_error(const dit_ctx *ctx) {
   return ctx->last_error.c_str();
 }
 
+// ggml prints its assertion text to stderr, which Android drops; route it to the
+// log callback so a crash leaves its reason in the app log.
+void forward_abort(const char *message) {
+  if (g_log_cb) g_log_cb(static_cast<int>(SD_LOG_ERROR), message ? message : "ggml abort", g_log_user_data);
+}
+
 void engine_set_log_callback(dit_log_cb cb, void *user_data) {
   g_log_cb = cb;
   g_log_user_data = user_data;
   sd_set_log_callback(cb ? forward_log : nullptr, nullptr);
+  ggml_set_abort_callback(cb ? forward_abort : nullptr);
 }
 
 void engine_set_preview_interval(dit_ctx *ctx, int interval) {

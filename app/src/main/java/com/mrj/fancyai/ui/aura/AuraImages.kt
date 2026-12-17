@@ -302,6 +302,22 @@ internal object AuraImages {
                                     "status=${exit.status} importance=${exit.importance} pssKiB=${exit.pss} rssKiB=${exit.rss} " +
                                     "description=${exit.description.orEmpty()}",
                             )
+                            if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE || exit.reason == ApplicationExitInfo.REASON_CRASH) {
+                                // The crashed process cannot log its own end; the abort message and the
+                                // engine's last lines are still in logcat under its pid.
+                                val pid = exit.pid
+                                kotlin.concurrent.thread(name = "image-crash-log") {
+                                    runCatching {
+                                        val logcat = ProcessBuilder("logcat", "-d", "-t", "2000", "--pid=$pid")
+                                            .redirectErrorStream(true).start()
+                                        val lines = logcat.inputStream.bufferedReader().readLines().takeLast(150)
+                                        logcat.waitFor()
+                                        if (lines.isNotEmpty()) {
+                                            AppLog.write(Log.ERROR, AURA_TAG, "Image process log before the crash:\n" + lines.joinToString("\n"))
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }.onFailure {
                         AppLog.write(Log.ERROR, AURA_TAG, "Could not read image process exit details", it)
