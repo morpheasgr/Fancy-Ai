@@ -1,0 +1,68 @@
+diff -ruN a/src/model/vae/minimax_h3_vae.hpp b/src/model/vae/minimax_h3_vae.hpp
+--- a/src/model/vae/minimax_h3_vae.hpp
++++ b/src/model/vae/minimax_h3_vae.hpp
+@@ -4,6 +4,7 @@
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
++#include <cstdlib>
+ #include <memory>
+ #include <string>
+ #include <tuple>
+@@ -33,6 +34,46 @@
+                      {0, 0, 0}),
+               temporal_padding(padding) {}
+ 
++        // One frame with only zero (causal) history: just the last temporal tap applies, which the
++        // NPU runs as one convolution. Its convolution pads with zeros, so it runs on the already
++        // reflect-padded frame and the border it adds is cropped off. x: [IC, 1, H', W'].
++        ggml_tensor* single_frame_conv(GGMLRunnerContext* ctx, ggml_tensor* x, int temporal_pad) {
++            static const bool enabled = [] {
++                const char* v = std::getenv("DIT_H3_VAE_NPU_CONV");
++                return v == nullptr || std::string(v) != "0";
++            }();
++            const int kd = std::get<0>(kernel_size);
++            const int kh = std::get<1>(kernel_size);
++            const int kw = std::get<2>(kernel_size);
++            const int ph = std::get<1>(temporal_padding);
++            const int pw = std::get<2>(temporal_padding);
++            if (!enabled || ctx->backend == nullptr || ctx->weight_adapter || x->ne[2] != 1 ||
++                x->ne[3] != in_channels || temporal_pad != kd - 1 ||
++                std::get<0>(stride) != 1 || std::get<1>(stride) != 1 || std::get<2>(stride) != 1 ||
++                std::get<0>(dilation) != 1 || std::get<1>(dilation) != 1 || std::get<2>(dilation) != 1 ||
++                kh != kw || ph != (kh - 1) / 2 || pw != (kw - 1) / 2) {
++                return nullptr;
++            }
++            ggml_tensor* w = params["weight"];
++            ggml_tensor* b = bias ? params["bias"] : nullptr;
++            if (!ggml_is_contiguous(x)) {
++                x = ggml_cont(ctx->ggml_ctx, x);
++            }
++            ggml_tensor* out = ggml_conv_3d_causal(ctx->ggml_ctx, w, x, b, (int)in_channels,
++                                                   1, 1, pw, ph, 1, 1);
++            if (!ggml_backend_supports_op(ctx->backend, out)) {
++                return nullptr;
++            }
++            if (pw > 0 || ph > 0) {
++                out = ggml_view_4d(ctx->ggml_ctx, out,
++                                   out->ne[0] - 2 * pw, out->ne[1] - 2 * ph, out->ne[2], out->ne[3],
++                                   out->nb[1], out->nb[2], out->nb[3],
++                                   pw * out->nb[0] + ph * out->nb[1]);
++                out = ggml_cont(ctx->ggml_ctx, out);
++            }
++            return out;
++        }
++
+         ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) override {
+             auto reflect_pad = [&](ggml_tensor* value, int dim, int amount) {
+                 for (int i = 0; i < amount; ++i) {
+@@ -52,6 +93,9 @@
+             x                = reflect_pad(x, 0, std::get<2>(temporal_padding));
+             x                = reflect_pad(x, 1, std::get<1>(temporal_padding));
+             int temporal_pad = std::get<0>(temporal_padding) * 2;
++            if (auto fast = single_frame_conv(ctx, x, temporal_pad)) {
++                return fast;
++            }
+             if (temporal_pad > 0) {
+                 x = ggml_ext_pad_ext(ctx->ggml_ctx,
+                                      ctx->backend,
