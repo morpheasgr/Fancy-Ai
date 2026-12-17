@@ -789,6 +789,13 @@ std::vector<uint8_t> generate(
                 result[i] = cOut * result[i] + cSkip * (x[i] * sqrtAlpha);
             }
         }
+        if (request.keepMask && request.keepLatent) {
+            const size_t plane = result.size() / 4;
+            for (size_t i = 0; i < result.size(); ++i) {
+                const float keep = 1.0f - request.keepMask[i % plane];
+                result[i] = result[i] * (1.0f - keep) + request.keepLatent[i] * keep;
+            }
+        }
         ++evaluations;
         if (progress) progress(std::min(evaluations, request.steps) * 100 / request.steps);
         if (preview && !stopped(cancelled)) {

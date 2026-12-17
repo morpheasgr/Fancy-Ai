@@ -254,13 +254,40 @@ ImageBuffer generateSdxl(const DiffusionRequest* request) {
     const std::vector<float> uncondPool = guided
         ? std::vector<float>(unconditional.begin() + static_cast<std::ptrdiff_t>(contextSize), unconditional.end())
         : std::vector<float>{};
+    // The NPU graphs are compiled for one square canvas. Other aspect ratios are made on
+    // that canvas: the area outside the centred target is held to a black latent while
+    // sampling (so the model composes inside the target), then cropped away.
+    const int canvas = SdxlModel::CANVAS;
+    const int targetWidth = request->source_rgba ? canvas : request->width;
+    const int targetHeight = request->source_rgba ? canvas : request->height;
+    if (targetWidth <= 0 || targetHeight <= 0 || targetWidth > canvas || targetHeight > canvas ||
+        (canvas - targetWidth) % 16 != 0 || (canvas - targetHeight) % 16 != 0) {
+        LOGE("SDXL target %dx%d does not fit the %d canvas", targetWidth, targetHeight, canvas);
+        return {nullptr, 0, 0, 0, 0};
+    }
+    const bool outpaint = targetWidth != canvas || targetHeight != canvas;
+    std::vector<float> keepMask, keepLatent;
+    if (outpaint) {
+        keepLatent = sdxl->blackLatent();
+        const int latentSide = canvas / 8;
+        const size_t plane = static_cast<size_t>(latentSide) * latentSide;
+        if (keepLatent.size() != plane * 4) {
+            LOGE("SDXL aspect canvas needs the package's VAE encoder");
+            return {nullptr, 0, 0, 0, 0};
+        }
+        for (float& value : keepLatent) value *= 0.13025f;
+        keepMask.assign(plane, 0.0f);
+        const int x0 = (canvas - targetWidth) / 16, y0 = (canvas - targetHeight) / 16;
+        for (int y = y0; y < y0 + targetHeight / 8; ++y)
+            std::fill_n(keepMask.begin() + static_cast<std::ptrdiff_t>(y * latentSide + x0), targetWidth / 8, 1.0f);
+    }
     const std::vector<float> timeIds{
-        static_cast<float>(request->height), static_cast<float>(request->width), 0.0f, 0.0f,
-        static_cast<float>(request->height), static_cast<float>(request->width),
+        static_cast<float>(canvas), static_cast<float>(canvas), 0.0f, 0.0f,
+        static_cast<float>(canvas), static_cast<float>(canvas),
     };
     aura::diffusion::Request nativeRequest{
-        .width = request->width,
-        .height = request->height,
+        .width = canvas,
+        .height = canvas,
         .steps = request->steps,
         .seed = request->seed,
         .strength = request->strength,
@@ -271,13 +298,15 @@ ImageBuffer generateSdxl(const DiffusionRequest* request) {
         .sourceWidth = request->source_width,
         .sourceHeight = request->source_height,
         .sourceStride = request->source_stride,
+        .keepMask = outpaint ? keepMask.data() : nullptr,
+        .keepLatent = outpaint ? keepLatent.data() : nullptr,
     };
     auto rgba = aura::diffusion::generate(
         nativeRequest,
         0.13025f,
         [&](const uint8_t* pixels, int width, int height, int stride) {
             return sdxl->vaeEncode(aura::diffusion::imageToChw(
-                pixels, width, height, stride, request->width, request->height));
+                pixels, width, height, stride, canvas, canvas));
         },
         [&](const std::vector<float>& latent, int timestep) {
             auto cond = sdxl->unet(latent, timestep, context, pool, timeIds, std::min(positiveChunks, chunks));
@@ -298,7 +327,17 @@ ImageBuffer generateSdxl(const DiffusionRequest* request) {
         [&](const uint8_t* rgba, int width, int height) {
             if (request->preview) request->preview(request->preview_context, rgba, width, height);
         });
-    return imageBuffer(std::move(rgba), request->width, request->height);
+    if (outpaint && rgba.size() == static_cast<size_t>(canvas) * canvas * 4) {
+        std::vector<uint8_t> cropped(static_cast<size_t>(targetWidth) * targetHeight * 4);
+        const int x0 = (canvas - targetWidth) / 2, y0 = (canvas - targetHeight) / 2;
+        for (int y = 0; y < targetHeight; ++y) {
+            std::memcpy(cropped.data() + static_cast<size_t>(y) * targetWidth * 4,
+                        rgba.data() + (static_cast<size_t>(y0 + y) * canvas + x0) * 4,
+                        static_cast<size_t>(targetWidth) * 4);
+        }
+        rgba = std::move(cropped);
+    }
+    return imageBuffer(std::move(rgba), targetWidth, targetHeight);
 }
 
 void cancelGeneration() {

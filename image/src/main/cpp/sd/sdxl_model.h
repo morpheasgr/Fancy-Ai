@@ -23,7 +23,10 @@ public:
                             const std::vector<float>& timeIds, size_t activeChunks);
     [[nodiscard]] std::vector<float> vaeDecode(const std::vector<float>& latent);
     [[nodiscard]] std::vector<float> vaeEncode(const std::vector<float>& imageNorm);
+    /** Unscaled VAE mean of an all-black canvas (4 x 128 x 128), cached on disk. */
+    [[nodiscard]] std::vector<float> blackLatent();
 
+    static constexpr int CANVAS = 1024;
     static constexpr int CTX   = 77 * 2048;
     static constexpr int TOKENS = 77;
     static constexpr int CONTEXT_DIM = 2048;
@@ -61,6 +64,7 @@ private:
     size_t unetChunks_ = 0;
     bool vaeReady_ = false;
     bool encReady_ = false;
+    std::vector<float> blackLatent_;
 };
 
 }

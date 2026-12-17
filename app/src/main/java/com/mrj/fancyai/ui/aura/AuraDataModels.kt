@@ -18,6 +18,7 @@ import com.mrj.fancyai.sd.Schedule
 import com.mrj.fancyai.sd.SdModel
 import com.mrj.fancyai.sd.SdModelType
 import com.mrj.fancyai.sd.SdRuntimeType
+import com.mrj.fancyai.sd.SdxlAspect
 import com.mrj.fancyai.sd.SeedPolicy
 import com.mrj.fancyai.service.llm.MacroBus
 import kotlinx.serialization.Required
@@ -302,6 +303,10 @@ internal fun auraNanoGptGenerationConfig(
 }
 
 internal fun resolveDimensions(preferences: SharedPreferences, model: File, modelInfo: AuraModel, isDit: Boolean): Pair<Int, Int> {
+    if (modelInfo.type == SdModelType.SDXL && modelInfo.runtime == SdRuntimeType.QNN) {
+        val aspect = SdxlAspect.fromName(preferences.getString("model.${model.name}.$KEY_SDXL_ASPECT", null))
+        return aspect.width to aspect.height
+    }
     val (presetW, presetH) = modelInfo.size(modelInfo.savedOrientation(preferences))
     if (!isDit) return presetW to presetH
     val rawW = preferences.getString("model.${model.name}.$KEY_CUSTOM_WIDTH", null)?.toIntOrNull() ?: presetW
@@ -337,13 +342,14 @@ internal fun auraLocalGenerationConfig(
         ?: models.firstOrNull() ?: error("No valid image models available")
     if (model.path != selectedPath) preferences.edit { putString(KEY_MODEL, model.path) }
 
-    val steps = (preferences.getString("model.${model.name}.$KEY_STEPS", DEFAULT_STEPS) ?: DEFAULT_STEPS).toInt()
-    val cfg = (preferences.getString("model.${model.name}.$KEY_CFG", DEFAULT_CFG) ?: DEFAULT_CFG).toFloat()
+    val defaults = samplingDefaults(java.io.File(model.path), packageType.model == SdModelType.DIT)
+    val steps = (preferences.getString("model.${model.name}.$KEY_STEPS", defaults.steps) ?: defaults.steps).toInt()
+    val cfg = (preferences.getString("model.${model.name}.$KEY_CFG", defaults.cfg) ?: defaults.cfg).toFloat()
     val guidance = (preferences.getString("model.${model.name}.$KEY_DISTILLED_GUIDANCE", DEFAULT_DISTILLED_GUIDANCE) ?: DEFAULT_DISTILLED_GUIDANCE).toFloatOrNull() ?: 3.5f
     val modelInfo = AuraModel(model, packageType.model, packageType.runtime, chunkLimit = null)
     val isDit = packageType.model == SdModelType.DIT
-    val defaultSampler = if (isDit) SamplerType.EULER.name else SamplerType.LCM.name
-    val defaultSchedule = if (isDit) Schedule.BETA.name else Schedule.KARRAS.name
+    val defaultSampler = defaults.sampler
+    val defaultSchedule = defaults.schedule
     val (width, height) = resolveDimensions(preferences, model, modelInfo, isDit)
     val seed = resolveSeed(preferences, model, rollSeed)
     val macros = MacroBus(context)
@@ -464,6 +470,7 @@ internal const val KEY_DIT_CACHE_MODE = "dit_cache_mode"
 internal const val KEY_DIT_POWER = "dit_power"
 internal const val KEY_DIT_LOW_RAM = "dit_low_ram"
 internal const val KEY_ORIENTATION = "orientation"
+internal const val KEY_SDXL_ASPECT = "sdxl_aspect"
 internal const val KEY_CUSTOM_WIDTH = "custom_width"
 internal const val KEY_CUSTOM_HEIGHT = "custom_height"
 internal const val KEY_DENOISING = "denoising"
@@ -488,8 +495,9 @@ internal fun loadAuraModelSettings(
     val customW = rawW ?: defaultSize.first.toString()
     val customH = rawH ?: defaultSize.second.toString()
     val isDit = model.type == SdModelType.DIT
-    val defaultSampler = if (isDit) SamplerType.EULER.name else SamplerType.LCM.name
-    val defaultSchedule = if (isDit) Schedule.BETA.name else Schedule.KARRAS.name
+    val defaults = samplingDefaults(model.file, isDit)
+    val defaultSampler = defaults.sampler
+    val defaultSchedule = defaults.schedule
     val prefix = "model.${model.file.name}"
     val loras = listLorasForModel(context, model)
     return current.copy(
@@ -497,8 +505,8 @@ internal fun loadAuraModelSettings(
         loras = loras,
         promptPrefix = preferences.getString("$prefix.$KEY_PROMPT_PREFIX", null)?.takeIf(String::isNotBlank)
             ?: preferences.getString(KEY_PROMPT_PREFIX, "").orEmpty(),
-        steps = preferences.getString("$prefix.$KEY_STEPS", DEFAULT_STEPS) ?: DEFAULT_STEPS,
-        cfg = preferences.getString("$prefix.$KEY_CFG", DEFAULT_CFG) ?: DEFAULT_CFG,
+        steps = preferences.getString("$prefix.$KEY_STEPS", defaults.steps) ?: defaults.steps,
+        cfg = preferences.getString("$prefix.$KEY_CFG", defaults.cfg) ?: defaults.cfg,
         guidance = preferences.getString("$prefix.$KEY_DISTILLED_GUIDANCE", DEFAULT_DISTILLED_GUIDANCE) ?: DEFAULT_DISTILLED_GUIDANCE,
         sampler = preferences.getString("$prefix.$KEY_SAMPLER", defaultSampler) ?: defaultSampler,
         schedule = preferences.getString("$prefix.$KEY_SCHEDULE", defaultSchedule) ?: defaultSchedule,
@@ -509,6 +517,7 @@ internal fun loadAuraModelSettings(
         memoryPolicy = preferences.getString("$prefix.$KEY_MEMORY_POLICY", MnnMemoryPolicy.LOW_MEMORY.name) ?: MnnMemoryPolicy.LOW_MEMORY.name,
         seed = preferences.getString("$prefix.$KEY_SEED", DEFAULT_SEED) ?: DEFAULT_SEED,
         seedLocked = preferences.getBoolean("$prefix.$KEY_SEED_LOCKED", false),
+        sdxlAspect = SdxlAspect.fromName(preferences.getString("$prefix.$KEY_SDXL_ASPECT", null)),
         vPred = preferences.getBoolean("$prefix.$KEY_V_PRED", SdModel.hasVPredMarker(model.file.path)),
         ditLowRam = preferences.getBoolean("$prefix.$KEY_DIT_LOW_RAM", preferences.getBoolean(KEY_DIT_LOW_RAM, false)),
         ditCacheMode = DitCacheMode.fromName(preferences.getString("$prefix.$KEY_DIT_CACHE_MODE", DitCacheMode.DISABLED.name)).name,
@@ -588,6 +597,7 @@ internal data class AuraState(
     val ditCacheMode: String = DitCacheMode.DISABLED.name,
     val ditPower: String = DitPower.MAX.name,
     val orientation: AuraOrientation = AuraOrientation.SQUARE,
+    val sdxlAspect: SdxlAspect = SdxlAspect.SQUARE,
     val customWidth: String = "512",
     val customHeight: String = "512",
     val denoising: Float = 0.75f,

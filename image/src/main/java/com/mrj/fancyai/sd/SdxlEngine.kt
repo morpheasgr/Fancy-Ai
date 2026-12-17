@@ -48,9 +48,11 @@ class SdxlEngine(private val ctx: Context) {
         vPred: Boolean = false,
         onProgress: (Int) -> Unit,
         onPreview: ((Bitmap) -> Unit)? = null,
+        aspect: SdxlAspect = SdxlAspect.SQUARE,
     ): Bitmap {
         if (loadedDir == null) throw NativeInferenceException("SDXL runtime is not loaded")
-        val (width, height) = SdxlResolution.FIXED
+        // img2img keeps the whole canvas; text-to-image can be cropped to an aspect ratio.
+        val (width, height) = if (source != null) SdxlResolution.FIXED else SdxlResolution(aspect.width, aspect.height)
         return createBitmap(width, height).also { output ->
             if (!QnnDiffusion.nativeGenerateSdxl(
                     prompt = prompt,

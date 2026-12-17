@@ -151,7 +151,10 @@ std::vector<float> MnnClip::encode(const std::vector<int32_t>& ids) const {
         LOGE("clip: runSession failed: %d", static_cast<int>(code));
         return {};
     }
-    auto* out = interp->getSessionOutput(sess, nullptr);
+    // Packages may export more than one output; the hidden states are the ones we want.
+    const auto outputs = interp->getSessionOutputAll(sess);
+    const auto named = outputs.find("last_hidden_state");
+    auto* out = named != outputs.end() ? named->second : interp->getSessionOutput(sess, nullptr);
     if (!out) {
         LOGE("clip: output tensor is missing");
         return {};

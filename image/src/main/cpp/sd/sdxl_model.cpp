@@ -15,7 +15,7 @@ namespace aura {
 
 static constexpr float VAE_SCALE = 0.13025f;
 
-static constexpr uint32_t CLIP_CACHE_MAGIC = 0x4C435831; 
+static constexpr uint32_t CLIP_CACHE_MAGIC = 0x4C435832; 
 
 static long fileSize(const std::string& p) {
     struct stat st{}; return (stat(p.c_str(), &st) == 0) ? static_cast<long>(st.st_size) : -1L;
@@ -158,8 +158,12 @@ std::vector<float> SdxlModel::encodeText(const std::string& text, size_t chunks)
     std::vector<float> out(chunks * static_cast<size_t>(CTX) + POOL);
     for (size_t chunk = 0; chunk < chunks; ++chunk) {
         const auto h1 = clip1_.encode(ids[chunk]);
+        // CLIP-G (OpenCLIP) was trained with pad id 0 after the end token, unlike CLIP-L.
+        auto ids2 = ids[chunk];
+        const auto eos = std::find(ids2.begin(), ids2.end(), 49407);
+        if (eos != ids2.end()) std::fill(eos + 1, ids2.end(), 0);
         std::vector<float> h2, pooledAll;
-        if (!clip2_.encodePooled(ids[chunk], h2, pooledAll) ||
+        if (!clip2_.encodePooled(ids2, h2, pooledAll) ||
             h1.size() < static_cast<size_t>(TOKENS) * 768 ||
             h2.size() < static_cast<size_t>(TOKENS) * 1280 ||
             pooledAll.size() < static_cast<size_t>(TOKENS) * 1280) {
@@ -266,6 +270,32 @@ std::vector<float> SdxlModel::vaeEncode(const std::vector<float>& imageNorm) {
     res.insert(res.end(), out[meanIdx].begin(), out[meanIdx].end());
     res.insert(res.end(), out[stdIdx].begin(), out[stdIdx].end());
     return res;
+}
+
+std::vector<float> SdxlModel::blackLatent() {
+    constexpr size_t kElements = static_cast<size_t>(4) * (CANVAS / 8) * (CANVAS / 8);
+    if (blackLatent_.size() == kElements) return blackLatent_;
+    const std::string cachePath = dir_ + "/clip_cache/black_latent.bin";
+    {
+        std::ifstream f(cachePath, std::ios::binary);
+        std::vector<float> cached(kElements);
+        if (f && f.read(reinterpret_cast<char*>(cached.data()), static_cast<std::streamsize>(kElements * sizeof(float)))) {
+            blackLatent_ = std::move(cached);
+            return blackLatent_;
+        }
+    }
+    if (fileSize(dir_ + "/vae_encoder.bin") <= 0) return {};
+    // The encoder takes [-1, 1] CHW pixels; black is -1 everywhere.
+    auto encoded = vaeEncode(std::vector<float>(static_cast<size_t>(3) * CANVAS * CANVAS, -1.0f));
+    vaeEnc_.freeContext();
+    encReady_ = false;
+    if (encoded.size() < kElements) return {};
+    encoded.resize(kElements);
+    blackLatent_ = std::move(encoded);
+    mkdir((dir_ + "/clip_cache").c_str(), 0755);
+    std::ofstream out(cachePath, std::ios::binary | std::ios::trunc);
+    if (out) out.write(reinterpret_cast<const char*>(blackLatent_.data()), static_cast<std::streamsize>(kElements * sizeof(float)));
+    return blackLatent_;
 }
 
 }

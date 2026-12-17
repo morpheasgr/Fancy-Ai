@@ -84,6 +84,8 @@
     <string name="aura_tab_get_models">Get Models</string>
     <string name="aura_open_models">MANAGE MODELS</string>
     <string name="aura_orientation">ORIENTATION</string>
+    <string name="aura_sdxl_aspect">ASPECT RATIO</string>
+    <string name="aura_sdxl_aspect_note">Output %1$d × %2$d. NPU SDXL always renders a 1024 × 1024 canvas; other ratios are composed inside it and cropped.</string>
     <string name="aura_square">Square</string>
     <string name="aura_portrait">Portrait</string>
     <string name="aura_landscape">Landscape</string>

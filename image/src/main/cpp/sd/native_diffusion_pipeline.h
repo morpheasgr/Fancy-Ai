@@ -53,6 +53,10 @@ struct Request {
     int sourceHeight = 0;
     int sourceStride = 0;
     bool localDreamSd15 = false;
+    // Optional fixed-canvas outpaint mask: one value per latent pixel, 1 = generate,
+    // 0 = hold the clean latent in keepLatent (4 x latent plane, already scaled).
+    const float* keepMask = nullptr;
+    const float* keepLatent = nullptr;
 };
 
 using EncodeSource = std::function<std::vector<float>(const uint8_t*, int, int, int)>;

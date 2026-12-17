@@ -133,6 +133,7 @@ internal suspend fun ImageService.generateImage(
         ) ?: qnnSdxl.generate(
             prompt, negativePrompt, steps, cfg, seed, source, denoising,
             selectedSampler, selectedSchedule, vPred, onProgress, onPreview,
+            aspect = com.mrj.fancyai.sd.SdxlAspect.of(width, height),
         )
         return rendered.writeImageOutput(
             output, 90, "Generated image could not be saved.",

@@ -50,6 +50,7 @@ import com.mrj.fancyai.sd.MnnBackend
 import com.mrj.fancyai.sd.SamplerType
 import com.mrj.fancyai.sd.Schedule
 import com.mrj.fancyai.sd.SdModelType
+import com.mrj.fancyai.sd.SdxlAspect
 import com.mrj.fancyai.sd.SdRuntimeType
 import com.mrj.fancyai.ui.kit.PostInput
 import com.mrj.fancyai.ui.theme.AccentSoft
@@ -313,6 +314,30 @@ private fun AuraController.StudioModelSection() {
                         )
                     }
                 }
+            }
+            if (model.type == SdModelType.SDXL && model.runtime == SdRuntimeType.QNN) {
+                Text(
+                    stringResource(R.string.aura_sdxl_aspect),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SdxlAspect.entries.forEach { aspect ->
+                        FilterChip(
+                            selected = state.sdxlAspect == aspect,
+                            onClick = {
+                                saveText(KEY_SDXL_ASPECT, aspect.name)
+                                state = state.copy(sdxlAspect = aspect)
+                            },
+                            label = { Text(aspect.label) },
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.aura_sdxl_aspect_note, state.sdxlAspect.width, state.sdxlAspect.height),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (model.type == SdModelType.DIT) {
                 Text(
