@@ -133,10 +133,12 @@ internal suspend fun ImageService.renderVideo(
 private fun logEngineTimeline() {
     runCatching {
         val logcat = ProcessBuilder(
-            "logcat", "-d", "-t", "4000", "--pid=${android.os.Process.myPid()}", "DitDiffusionJni:I", "*:S",
+            "logcat", "-d", "-t", "60000", "--pid=${android.os.Process.myPid()}", "DitDiffusionJni:I", "*:S",
         ).redirectErrorStream(true).start()
-        val lines = logcat.inputStream.bufferedReader().readLines().takeLast(200)
+        val all = logcat.inputStream.bufferedReader().readLines()
         logcat.waitFor()
+        // Low-RAM runs log every weight segment; keep the stage and timing lines.
+        val lines = all.filter(::isTimelineLine).takeLast(250)
         if (lines.isNotEmpty()) {
             AppLog.write(android.util.Log.INFO, TAG, "Video engine log:\n" + lines.joinToString("\n"))
         }
@@ -395,3 +397,10 @@ internal object Mp4Writer {
 
 /** LoRA path prefix that targets the high-noise expert of Wan 2.2 A14B (the sd.cpp convention). */
 internal const val HIGH_NOISE_LORA = "|high_noise|"
+
+/** Stage, timing and error lines of the video engine log (not the per-segment weight loads). */
+internal fun isTimelineLine(line: String): Boolean =
+    !line.contains("model_loader.cpp") && !line.contains("model_manager.cpp") && !line.contains("rpcmem") &&
+        (line.contains(" E ") || line.contains(" W ") ||
+        listOf("Progress", "completed", "taking", "generate_video", "sample ", "Video components", "decod", "encod")
+            .any { line.contains(it) })

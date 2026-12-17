@@ -317,10 +317,15 @@ internal object AuraImages {
                                 val pid = exit.pid
                                 kotlin.concurrent.thread(name = "image-crash-log") {
                                     runCatching {
-                                        val logcat = ProcessBuilder("logcat", "-d", "-t", "2000", "--pid=$pid")
+                                        val logcat = ProcessBuilder("logcat", "-d", "-t", "60000", "--pid=$pid")
                                             .redirectErrorStream(true).start()
-                                        val lines = logcat.inputStream.bufferedReader().readLines().takeLast(150)
+                                        val all = logcat.inputStream.bufferedReader().readLines()
                                         logcat.waitFor()
+                                        val timeline = all.filter { com.mrj.fancyai.service.isTimelineLine(it) }.takeLast(250)
+                                        if (timeline.isNotEmpty()) {
+                                            AppLog.write(Log.ERROR, AURA_TAG, "Image process timeline:\n" + timeline.joinToString("\n"))
+                                        }
+                                        val lines = all.takeLast(150)
                                         if (lines.isNotEmpty()) {
                                             AppLog.write(Log.ERROR, AURA_TAG, "Image process log before it ended:\n" + lines.joinToString("\n"))
                                         }
