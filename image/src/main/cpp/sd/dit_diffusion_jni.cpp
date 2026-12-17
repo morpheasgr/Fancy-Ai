@@ -879,7 +879,8 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
     // Video models keep every component in one folder (their own download, or a linked
     // Nightmare-style folder): dit.gguf [+ dit_high.gguf], the text encoder, and either a
     // full VAE or a tiny video autoencoder that decodes instead of it.
-    const bool isVideo = (modelKind == DIT_MODEL_WAN || modelKind == DIT_MODEL_MINIMAX_H3);
+    const bool isVideo = (modelKind == DIT_MODEL_WAN || modelKind == DIT_MODEL_MINIMAX_H3 ||
+                          modelKind == DIT_MODEL_LINGBOT || modelKind == DIT_MODEL_HUNYUAN_VIDEO);
     std::string highNoisePath;
     std::string taePath;
     std::string audioVaePath;
@@ -911,12 +912,38 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
                                        videoDir + "/dit_low.gguf"});
         highNoisePath = firstExisting({videoDir + "/dit_high.gguf", videoDir + "/dit_high.safetensors"});
         vaePath = firstExisting({videoDir + "/vae.safetensors", videoDir + "/vae.gguf",
-                                 findByKeyword("wan2.2_vae"), findByKeyword("wan_2.1_vae")});
+                                 findByKeyword("wan2.2_vae"), findByKeyword("wan_2.1_vae"),
+                                 findByKeyword("hunyuanvideo15_vae")});
         taePath = firstExisting({videoDir + "/tae.safetensors", findByKeyword("taew")});
         if (modelKind == DIT_MODEL_WAN) {
             llmPath.clear();
             t5Path = firstExisting({videoDir + "/umt5.gguf", videoDir + "/umt5.safetensors",
                                     findByKeyword("umt5"), videoDir + "/t5.gguf"});
+        } else if (modelKind == DIT_MODEL_LINGBOT || modelKind == DIT_MODEL_HUNYUAN_VIDEO) {
+            // LingBot reads Qwen3-VL 4B (Krea 2's encoder can be lent); HunyuanVideo 1.5 reads
+            // Qwen2.5-VL 7B plus ByT5 for glyph text, passed as the T5 encoder.
+            unsetenv("FANCY_H3_TEXT_ADAPTER");
+            if (modelKind == DIT_MODEL_LINGBOT) {
+                t5Path.clear();
+                llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder,
+                                         kreaDir + "/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf"});
+            } else {
+                llmPath = firstExisting({videoDir + "/llm.gguf", linkEncoder});
+                t5Path = firstExisting({videoDir + "/byt5.safetensors", videoDir + "/byt5.gguf",
+                                        findByKeyword("byt5")});
+                if (t5Path.empty()) {
+                    gLastError = "ByT5 glyph encoder not found in " + videoDir + " (expected byt5.safetensors)";
+                    LOGE("%s", gLastError.c_str());
+                    unloadEngineLocked();
+                    return JNI_FALSE;
+                }
+            }
+            if (llmPath.empty()) {
+                gLastError = "Text encoder not found in " + videoDir + " (expected llm.gguf)";
+                LOGE("%s", gLastError.c_str());
+                unloadEngineLocked();
+                return JNI_FALSE;
+            }
         } else {
             t5Path.clear();
             // H3 reads a small Qwen3-VL through a ClipProj adapter; the 4B is Krea 2's encoder,
@@ -1445,7 +1472,8 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeGenerateVideo(
         gLastError = "Video generation called without a loaded model";
         return nullptr;
     }
-    if (gModelKind != DIT_MODEL_WAN && gModelKind != DIT_MODEL_MINIMAX_H3) {
+    if (gModelKind != DIT_MODEL_WAN && gModelKind != DIT_MODEL_MINIMAX_H3 &&
+        gModelKind != DIT_MODEL_LINGBOT && gModelKind != DIT_MODEL_HUNYUAN_VIDEO) {
         gLastError = "The loaded model is not a video model";
         return nullptr;
     }

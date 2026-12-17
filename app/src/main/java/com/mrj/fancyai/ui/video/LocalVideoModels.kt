@@ -12,6 +12,8 @@ import kotlin.math.roundToInt
 internal enum class LocalVideoFamily(val marker: String) {
     WAN("WAN"),
     MINIMAX_H3("H3"),
+    LINGBOT("LINGBOT"),
+    HUNYUAN("HUNYUAN"),
 }
 
 /**
@@ -30,20 +32,32 @@ internal data class LocalVideoModel(
     /** Wan 2.2 A14B ships a separate high-noise expert. */
     val isA14b: Boolean get() = family == LocalVideoFamily.WAN && File(contents, LocalVideoModels.WAN_HIGH_DIT).isFile
 
-    /** Distilled checkpoints (Turbo, Lightning, FastWan, FastH3) want few steps and no CFG. */
+    /** CFG-distilled checkpoints (HunyuanVideo 1.5) skip CFG but still want full step counts. */
+    val isCfgDistilled: Boolean
+        get() = (lowerName.contains("cfg") && lowerName.contains("distill")) ||
+            contents.listFiles()?.any { it.name.lowercase(Locale.ROOT).contains("cfg_distill") } == true
+
+    /** Step-distilled checkpoints (Turbo, Lightning, FastWan, FastH3) want few steps and no CFG. */
     val isDistilled: Boolean
         get() = family == LocalVideoFamily.MINIMAX_H3 ||
-            listOf("turbo", "lightning", "lightx2v", "fast", "distill", "causvid").any(lowerName::contains) ||
+            listOf("turbo", "lightning", "lightx2v", "fast", "causvid", "4step").any(lowerName::contains) ||
+            (lowerName.contains("distill") && !isCfgDistilled) ||
             contents.listFiles()?.any { file ->
                 val n = file.name.lowercase(Locale.ROOT)
                 n.endsWith(".gguf") && listOf("turbo", "lightning", "fast").any(n::contains)
             } == true
 
-    val fps: Int get() = if (isA14b) 16 else 24
-    val defaultSteps: Int get() = if (isDistilled) 4 else 20
+    val fps: Int get() = if (isA14b || family == LocalVideoFamily.LINGBOT) 16 else 24
+    val defaultSteps: Int get() = when {
+        isDistilled -> 4
+        family == LocalVideoFamily.LINGBOT || family == LocalVideoFamily.HUNYUAN -> 30
+        else -> 20
+    }
     val defaultCfg: Float get() = when {
-        isDistilled -> 1f
+        isDistilled || isCfgDistilled -> 1f
         isA14b -> 3.5f
+        family == LocalVideoFamily.LINGBOT -> 3f
+        family == LocalVideoFamily.HUNYUAN -> 6f
         else -> 5f
     }
 
@@ -55,14 +69,25 @@ internal data class LocalVideoModel(
 
     /** Wan 5B and H3 take a start image in the same model (H3 encodes it as the frame-0 keyframe). */
     val supportsStartImage: Boolean
-        get() = family == LocalVideoFamily.MINIMAX_H3 || !isA14b || isA14bI2v
+        get() = when (family) {
+            LocalVideoFamily.MINIMAX_H3, LocalVideoFamily.LINGBOT -> true
+            LocalVideoFamily.HUNYUAN -> lowerName.contains("i2v") ||
+                contents.listFiles()?.any { it.name.lowercase(Locale.ROOT).contains("i2v") } == true
+            LocalVideoFamily.WAN -> !isA14b || isA14bI2v
+        }
 
     /** Spatial multiple the latent grid needs. */
-    val sizeStep: Int get() = if (family == LocalVideoFamily.MINIMAX_H3) 64 else 32
+    val sizeStep: Int get() = when (family) {
+        LocalVideoFamily.MINIMAX_H3 -> 64
+        LocalVideoFamily.HUNYUAN -> 16
+        else -> 32
+    }
 
     val sizes: List<String>
         get() = when {
             family == LocalVideoFamily.MINIMAX_H3 -> listOf("1152x640", "640x1152", "832x448", "448x832", "768x768")
+            family == LocalVideoFamily.HUNYUAN -> listOf("848x480", "480x848", "624x624")
+            family == LocalVideoFamily.LINGBOT -> listOf("832x480", "480x832", "640x640")
             isA14b -> listOf("832x480", "480x832", "640x640")
             else -> listOf("832x480", "480x832", "704x704", "1280x704", "704x1280")
         }
@@ -89,7 +114,7 @@ internal data class LocalVideoModel(
         supportsImageToVideo = supportsStartImage,
         supportsAudio = family == LocalVideoFamily.MINIMAX_H3,
         supportsSeed = true,
-        supportsNegativePrompt = family == LocalVideoFamily.WAN && !isDistilled,
+        supportsNegativePrompt = family != LocalVideoFamily.MINIMAX_H3 && !isDistilled && !isCfgDistilled,
     )
 }
 
@@ -124,6 +149,11 @@ internal object LocalVideoModels {
     private const val TAEW21_URL =
         "https://raw.githubusercontent.com/madebyollin/taehv/fa579a9a726b0a55951998d73e309bfdf0abd342/safetensors/taew2_1.safetensors"
     private const val TAEW21_BYTES = 22_642_902L
+    private const val QWEN3_VL_4B_URL = HF + "bartowski/Qwen_Qwen3-VL-4B-Instruct-GGUF/resolve/30cab06d3c6ade289ddc97a9d7c75c2b847ff32a/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf"
+    private const val QWEN3_VL_4B_BYTES = 2_375_774_112L
+    private const val QWEN25_VL_7B_URL = HF + "unsloth/Qwen2.5-VL-7B-Instruct-GGUF/resolve/68bb8bc4b7df5289c143aaec0ab477a7d4051aab/Qwen2.5-VL-7B-Instruct-Q4_0.gguf"
+    private const val QWEN25_VL_7B_BYTES = 4_444_119_936L
+    private const val HUNYUAN15 = HF + "Comfy-Org/Hunyuan-Video-1.5/resolve/1405a2b738c29b890cf6d03fc038d8d3e92eeed7/"
     private const val A14B_T2V = HF + "QuantStack/Wan2.2-T2V-A14B-GGUF/resolve/73eafba53a1a8f29254e4c77f92e74ea27d7cd6f/"
     private const val A14B_I2V = HF + "jayn7/WAN2.2-I2V_A14B-DISTILL-LIGHTX2V-4STEP-GGUF/resolve/338fb8eedd8f485c9188cf1b1de541721fc81d66/"
     private const val A14B_LIGHTNING = HF + "AbrahamPJ/nightmare-wan22-a14b-lightning/resolve/50dc971dfbf308f4d619e96bf857d1508076926a/"
@@ -173,6 +203,48 @@ internal object LocalVideoModels {
             ),
         ),
         LocalVideoDownload(
+            id = "lingbot_video_1_3b",
+            name = "LingBot Video 1.3B",
+            family = LocalVideoFamily.LINGBOT,
+            summary = "Small and quick: text or image to video, 16 fps. Shares its text encoder with MiniMax H3.",
+            licenseUrl = "https://huggingface.co/robbyant/lingbot-video-dense-1.3b",
+            files = listOf(
+                "dit.safetensors" to (HF + "robbyant/lingbot-video-dense-1.3b/resolve/f9789a7d9b4772a47aba62d4eb5282ddefd1da21/transformer/diffusion_pytorch_model.safetensors" to 2_791_967_328L),
+                "vae.safetensors" to (HF + "Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/d6258323e18f14c60d37899da97ca555f3118259/split_files/vae/wan_2.1_vae.safetensors" to 253_815_318L),
+                "llm.gguf" to (QWEN3_VL_4B_URL to QWEN3_VL_4B_BYTES),
+            ),
+        ),
+        LocalVideoDownload(
+            id = "hunyuan15_t2v_480p",
+            name = "HunyuanVideo 1.5 T2V Lightning",
+            family = LocalVideoFamily.HUNYUAN,
+            summary = "8B text to video at 480p, 4 steps with the lightx2v LoRA, 24 fps. Heavy: needs a 16 GB phone.",
+            licenseUrl = "https://huggingface.co/tencent/HunyuanVideo-1.5/blob/main/LICENSE",
+            files = listOf(
+                "dit.gguf" to (HF + "jayn7/HunyuanVideo-1.5_T2V_480p-GGUF/resolve/6aac325460d2f2cfe49ad8fb71f5ed2e4f1c5e24/480p/hunyuanvideo1.5_480p_t2v-Q4_K_M.gguf" to 5_090_407_648L),
+                "llm.gguf" to (QWEN25_VL_7B_URL to QWEN25_VL_7B_BYTES),
+                "byt5.safetensors" to (HUNYUAN15 + "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors" to 438_643_184L),
+                "vae.safetensors" to (HUNYUAN15 + "split_files/vae/hunyuanvideo15_vae_fp16.safetensors" to 2_521_292_758L),
+            ),
+            loras = listOf(
+                LocalVideoLoraFile("lightx2v_4step.safetensors", HUNYUAN15 + "split_files/loras/hunyuanvideo1.5_t2v_480p_lightx2v_4step_lora_rank_32_bf16.safetensors", 341_065_682L, LoraExpert.BOTH),
+            ),
+            loraFamily = VideoLoraFamily.HUNYUAN_T2V,
+        ),
+        LocalVideoDownload(
+            id = "hunyuan15_i2v_480p",
+            name = "HunyuanVideo 1.5 I2V CFG distilled",
+            family = LocalVideoFamily.HUNYUAN,
+            summary = "8B picture to video at 480p, no CFG pass, 24 fps. Slow; needs a 16 GB phone.",
+            licenseUrl = "https://huggingface.co/tencent/HunyuanVideo-1.5/blob/main/LICENSE",
+            files = listOf(
+                "dit.gguf" to (HF + "jayn7/HunyuanVideo-1.5_I2V_480p-GGUF/resolve/f7b0990f99550d3bb65dc7285dd7a39436ae5362/480p_distilled/hunyuanvideo1.5_480p_i2v_cfg_distilled-Q4_K_M.gguf" to 5_090_407_648L),
+                "llm.gguf" to (QWEN25_VL_7B_URL to QWEN25_VL_7B_BYTES),
+                "byt5.safetensors" to (HUNYUAN15 + "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors" to 438_643_184L),
+                "vae.safetensors" to (HUNYUAN15 + "split_files/vae/hunyuanvideo15_vae_fp16.safetensors" to 2_521_292_758L),
+            ),
+        ),
+        LocalVideoDownload(
             id = "minimax_h3_fast",
             name = "MiniMax H3",
             family = LocalVideoFamily.MINIMAX_H3,
@@ -183,7 +255,7 @@ internal object LocalVideoModels {
                 "vae.gguf" to (HF + "ZawShiShawn/Gestura-MiniMax-H3-VAE-GGUF/resolve/main/split/vae/minimax_h3_video_vae_Q8_0.gguf" to 2_936_962_688L),
                 "audio_vae.safetensors" to (HF + "Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors" to 605_254_808L),
                 "clipproj.safetensors" to (HF + "NicoLab28/ClipProj-MiniMax-H3/resolve/main/mmh3-4b-ClipProj-v3.1.safetensors" to 26_256_128L),
-                "llm.gguf" to (HF + "bartowski/Qwen_Qwen3-VL-4B-Instruct-GGUF/resolve/main/Qwen_Qwen3-VL-4B-Instruct-Q4_0.gguf" to 2_375_774_112L),
+                "llm.gguf" to (QWEN3_VL_4B_URL to QWEN3_VL_4B_BYTES),
             ),
         ),
     )
@@ -214,6 +286,8 @@ internal object LocalVideoModels {
         val names = folder.list()?.map { it.lowercase(Locale.ROOT) }.orEmpty()
         val folderName = folder.name.lowercase(Locale.ROOT)
         return when {
+            folderName.contains("lingbot") -> LocalVideoFamily.LINGBOT
+            folderName.contains("hunyuan") || names.any { it.contains("byt5") } -> LocalVideoFamily.HUNYUAN
             "clipproj.safetensors" in names || "audio_vae.safetensors" in names ||
                 folderName.contains("minimax") || Regex("(^|[^a-z0-9])h3([^a-z0-9]|$)").containsMatchIn(folderName) ->
                 LocalVideoFamily.MINIMAX_H3
@@ -233,6 +307,12 @@ internal object LocalVideoModels {
                 LocalVideoFamily.WAN -> if (names.none { it.contains("umt5") }) add("umt5.gguf")
                 // H3's llm.gguf may be borrowed from an installed Krea 2, so only the adapter is required here.
                 LocalVideoFamily.MINIMAX_H3 -> if ("clipproj.safetensors" !in names) add("clipproj.safetensors")
+                // LingBot's Qwen3-VL 4B may be borrowed from an installed Krea 2.
+                LocalVideoFamily.LINGBOT -> Unit
+                LocalVideoFamily.HUNYUAN -> {
+                    if (names.none { it.contains("byt5") }) add("byt5.safetensors")
+                    if ("llm.gguf" !in names && names.none { it.contains("qwen") && it.endsWith(".gguf") }) add("llm.gguf (Qwen2.5-VL 7B)")
+                }
             }
         }
         return missing.takeIf { it.isNotEmpty() }?.joinToString()
@@ -242,7 +322,7 @@ internal object LocalVideoModels {
     fun link(context: Context, folder: File): Result<LocalVideoModel> = runCatching {
         require(folder.isDirectory) { "Not a folder: ${folder.path}" }
         val family = requireNotNull(familyOf(folder)) {
-            "${folder.name} does not look like a Wan or MiniMax H3 folder."
+            "${folder.name} does not look like a Wan, MiniMax H3, LingBot or HunyuanVideo folder."
         }
         missingParts(folder, family)?.let { missing -> error("${folder.name} is missing $missing.") }
         val base = folder.name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "video" }
@@ -267,6 +347,7 @@ internal object LocalVideoModels {
             lower.contains("audio") && lower.contains("vae") -> "audio_vae.$ext"
             lower.startsWith("taew") || lower.startsWith("tae.") || lower.contains("_tae") -> "tae.safetensors"
             lower.contains("vae") -> "vae.$ext"
+            lower.contains("byt5") -> "byt5.$ext"
             lower.contains("umt5") || lower.startsWith("t5") -> "umt5.$ext"
             lower.contains("qwen") || lower.startsWith("llm") || lower.contains("-vl-") || lower.contains("_vl_") -> "llm.gguf"
             Regex("""high[ _-]?noise|(^|[^a-z])high([^a-z]|$)""").containsMatchIn(lower) -> "$WAN_HIGH_DIT".replace("gguf", ext)
@@ -297,9 +378,13 @@ internal object LocalVideoModels {
             .ifBlank { "Video model" }
         val names = roles.map { it.second.name.lowercase(Locale.ROOT) } + modelName.lowercase(Locale.ROOT)
         val family = when {
-            roles.any { it.third.startsWith("clipproj") || it.third.startsWith("audio_vae") || it.third == "llm.gguf" } ||
+            names.any { it.contains("lingbot") } -> LocalVideoFamily.LINGBOT
+            roles.any { it.third.startsWith("byt5") } || names.any { it.contains("hunyuan") } -> LocalVideoFamily.HUNYUAN
+            roles.any { it.third.startsWith("clipproj") || it.third.startsWith("audio_vae") } ||
                 names.any { it.contains("minimax") || Regex("(^|[^a-z0-9])h3([^a-z0-9]|$)").containsMatchIn(it) } ->
                 LocalVideoFamily.MINIMAX_H3
+            // A Qwen encoder without UMT5, ByT5 or H3's adapter is LingBot's Qwen3-VL.
+            roles.any { it.third == "llm.gguf" } && roles.none { it.third.startsWith("umt5") } -> LocalVideoFamily.LINGBOT
             else -> LocalVideoFamily.WAN
         }
         val base = modelName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "video" }
@@ -366,7 +451,7 @@ internal object LocalVideoModels {
     ): Boolean {
         val source = downloads.asSequence()
             .filter { it.id != download.id }
-            .filter { other -> other.files.any { it.first == name && it.second.first == url } }
+            .filter { other -> other.files.any { it.first == name && it.second.second == size } }
             .map { File(File(root(context), it.id), name) }
             .firstOrNull { it.isFile && it.length() == size }
             ?: return false

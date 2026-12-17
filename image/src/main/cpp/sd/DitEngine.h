@@ -45,6 +45,8 @@ typedef enum {
   // Video models, generated through generate_video().
   DIT_MODEL_WAN = 10,
   DIT_MODEL_MINIMAX_H3 = 11,
+  DIT_MODEL_LINGBOT = 12,
+  DIT_MODEL_HUNYUAN_VIDEO = 13,
 } dit_model_kind;
 
 typedef struct {

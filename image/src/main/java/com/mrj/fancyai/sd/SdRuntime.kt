@@ -19,6 +19,8 @@ const val DIT_MODEL_SD15 = 8
 const val DIT_MODEL_SDXL = 9
 const val DIT_MODEL_WAN = 10
 const val DIT_MODEL_MINIMAX_H3 = 11
+const val DIT_MODEL_LINGBOT = 12
+const val DIT_MODEL_HUNYUAN_VIDEO = 13
 private const val ANIMA_OPFUSION_MASK = "246"
 
 fun interface NativeImageProgress {
@@ -339,6 +341,8 @@ private fun detectKindFromSafetensors(dir: File): Int? {
 fun detectVideoModelKind(dir: File): Int? {
     if (File(dir, "WAN").exists()) return DIT_MODEL_WAN
     if (File(dir, "H3").exists()) return DIT_MODEL_MINIMAX_H3
+    if (File(dir, "LINGBOT").exists()) return DIT_MODEL_LINGBOT
+    if (File(dir, "HUNYUAN").exists()) return DIT_MODEL_HUNYUAN_VIDEO
     val name = dir.name.lowercase()
     if (name.contains("minimax") || Regex("(^|[^a-z0-9])h3([^a-z0-9]|$)").containsMatchIn(name)) return DIT_MODEL_MINIMAX_H3
     if (name.contains("wan")) return DIT_MODEL_WAN
@@ -348,6 +352,8 @@ fun detectVideoModelKind(dir: File): Int? {
 fun detectDitModelKind(dir: File): Int {
     if (File(dir, "WAN").exists()) return DIT_MODEL_WAN
     if (File(dir, "H3").exists()) return DIT_MODEL_MINIMAX_H3
+    if (File(dir, "LINGBOT").exists()) return DIT_MODEL_LINGBOT
+    if (File(dir, "HUNYUAN").exists()) return DIT_MODEL_HUNYUAN_VIDEO
     if (File(dir, "SDXL").exists()) return DIT_MODEL_SDXL
     if (File(dir, "SD15").exists()) return DIT_MODEL_SD15
     if (File(dir, "Z_IMAGE").exists() || File(dir, "ZIT").exists()) return DIT_MODEL_Z_IMAGE

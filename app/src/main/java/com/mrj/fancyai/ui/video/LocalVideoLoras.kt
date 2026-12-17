@@ -15,6 +15,9 @@ internal enum class VideoLoraFamily(val folder: String, val label: String) {
     WAN_A14B_T2V("wan22_a14b_t2v", "Wan 2.2 A14B T2V"),
     WAN_A14B_I2V("wan22_a14b_i2v", "Wan 2.2 A14B I2V"),
     MINIMAX_H3("minimax_h3", "MiniMax H3"),
+    LINGBOT("lingbot", "LingBot Video"),
+    HUNYUAN_T2V("hunyuan15_t2v", "HunyuanVideo 1.5 T2V"),
+    HUNYUAN_I2V("hunyuan15_i2v", "HunyuanVideo 1.5 I2V"),
 }
 
 /** Which Wan 2.2 A14B expert a LoRA patches; other models have one transformer. */
@@ -33,6 +36,8 @@ internal data class VideoLora(
 internal val LocalVideoModel.loraFamily: VideoLoraFamily
     get() = when {
         family == LocalVideoFamily.MINIMAX_H3 -> VideoLoraFamily.MINIMAX_H3
+        family == LocalVideoFamily.LINGBOT -> VideoLoraFamily.LINGBOT
+        family == LocalVideoFamily.HUNYUAN -> if (supportsStartImage) VideoLoraFamily.HUNYUAN_I2V else VideoLoraFamily.HUNYUAN_T2V
         isA14bI2v -> VideoLoraFamily.WAN_A14B_I2V
         isA14b -> VideoLoraFamily.WAN_A14B_T2V
         else -> VideoLoraFamily.WAN_5B
