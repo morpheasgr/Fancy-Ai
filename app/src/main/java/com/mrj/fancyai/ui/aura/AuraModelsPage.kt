@@ -134,6 +134,17 @@ private fun AuraController.DownloadModelsSection() {
         if (catalogOpen) {
             NpuCatalogDialog(onDismiss = { catalogOpen = false })
         }
+        var browserOpen by remember { mutableStateOf(false) }
+        Button(
+            onClick = { browserOpen = true },
+            enabled = actionEnabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(stringResource(R.string.browse_button))
+        }
+        if (browserOpen) {
+            ModelBrowserDialog(onDismiss = { browserOpen = false })
+        }
         AuraDownloadRow(
             installed = state.models.any { it.file.name == STARTER_IMAGE_MODEL_ID },
             buttonText = stringResource(

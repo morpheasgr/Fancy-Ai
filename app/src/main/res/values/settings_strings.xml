@@ -53,6 +53,10 @@
     <string name="settings_install_summary">Install updates downloaded from GitHub without leaving the app.</string>
     <string name="settings_install_active">Allowed. FancyAI can install updates.</string>
     <string name="settings_install_action">Allow</string>
+    <string name="settings_civitai_key">CivitAI API key</string>
+    <string name="settings_civitai_key_summary">Used for in-app CivitAI downloads. Create one at civitai.com → Account settings → API keys.</string>
+    <string name="settings_hf_token">Hugging Face token</string>
+    <string name="settings_hf_token_summary">Used for gated or private Hugging Face downloads (read access is enough). Not sent while the HF mirror is on.</string>
     <string name="settings_hf_mirror">HF mirror download</string>
     <string name="settings_hf_mirror_summary">Download built-in models from hf-mirror.com instead of huggingface.co (helps in mainland China).</string>
     <string name="settings_back">Back</string>

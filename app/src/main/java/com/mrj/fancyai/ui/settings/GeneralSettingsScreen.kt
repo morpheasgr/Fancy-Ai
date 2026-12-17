@@ -543,6 +543,19 @@ internal fun GeneralSettingsScreen(onReplayIntro: () -> Unit, onBack: () -> Unit
                 modifier = Modifier.padding(horizontal = 14.dp),
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            DownloadKeyField(
+                title = stringResource(R.string.settings_civitai_key),
+                summary = stringResource(R.string.settings_civitai_key_summary),
+                prefs = prefs,
+                key = com.mrj.fancyai.ui.aura.KEY_CIVITAI_KEY,
+            )
+            DownloadKeyField(
+                title = stringResource(R.string.settings_hf_token),
+                summary = stringResource(R.string.settings_hf_token_summary),
+                prefs = prefs,
+                key = com.mrj.fancyai.ui.aura.KEY_HF_TOKEN,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             SettingsRow(
                 title = stringResource(R.string.settings_battery_title),
                 summary = if (batteryUnrestricted) stringResource(R.string.settings_battery_active) else stringResource(R.string.settings_battery_summary),
@@ -624,5 +637,33 @@ internal fun GeneralSettingsScreen(onReplayIntro: () -> Unit, onBack: () -> Unit
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         }
+    }
+}
+
+/** A saved download key: shown masked, stored when the field changes. */
+@Composable
+private fun DownloadKeyField(title: String, summary: String, prefs: android.content.SharedPreferences, key: String) {
+    var value by remember { mutableStateOf(prefs.getString(key, "").orEmpty()) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 14.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            summary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+        )
+        androidx.compose.material3.OutlinedTextField(
+            value = value,
+            onValueChange = { next ->
+                value = next.trim()
+                prefs.edit { putString(key, value) }
+            },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }

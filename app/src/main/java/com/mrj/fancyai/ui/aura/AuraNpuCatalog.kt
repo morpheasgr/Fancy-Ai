@@ -318,14 +318,14 @@ private suspend fun AuraController.installDitCatalogFiles(entry: NpuCatalogEntry
     operation(downloading, 0f)
     val dit = File(staging, entry.ditFileName)
     if (dit.length() != entry.bytes) {
-        downloadFile(context = app, url = entry.url, target = dit, expectedSize = entry.bytes) { read, _ ->
+        downloadFile(context = app, url = entry.url, target = dit, expectedSize = entry.bytes, headers = downloadAuthHeaders(app, entry.url)) { read, _ ->
             operation(downloading, read / total)
         }
     }
     entry.ownLora?.let { lora ->
         val file = File(staging, "$OWN_LORA_DIR/${lora.name}")
         if (file.length() != lora.size) {
-            downloadFile(context = app, url = lora.url, target = file, expectedSize = lora.size) { read, _ ->
+            downloadFile(context = app, url = lora.url, target = file, expectedSize = lora.size, headers = downloadAuthHeaders(app, lora.url)) { read, _ ->
                 operation(downloading, (entry.bytes + read) / total)
             }
         }
