@@ -1,0 +1,17 @@
+diff --git a/src/model/vae/tae.hpp b/src/model/vae/tae.hpp
+index 11e1325..e9bd6f0 100644
+--- a/src/model/vae/tae.hpp
++++ b/src/model/vae/tae.hpp
+@@ -885,8 +885,10 @@ struct TinyVideoAutoEncoder : public VAE {
+     }
+ 
+     ggml_cgraph* build_graph(const sd::Tensor<float>& z_tensor, bool decode_graph) {
+-        ggml_cgraph* gf  = decode_graph && is_wide ? ggml_new_graph_custom(compute_ctx, 4096, false)
+-                                                   : ggml_new_graph(compute_ctx);
++        // The video decoder's graph grows with the frame count (each latent frame has its own memory
++        // and time-upscale nodes): 3 s of Wan 2.2 TI2V (19 latent frames) outgrew the default 2048
++        // nodes. Room for a long clip costs a few MB of graph bookkeeping.
++        ggml_cgraph* gf  = new_graph_custom(65536);
+         ggml_tensor* z   = make_input(z_tensor);
+         auto runner_ctx  = get_context();
+         ggml_tensor* out = decode_graph ? taehv.decode(&runner_ctx, z) : taehv.encode(&runner_ctx, z);
