@@ -1174,7 +1174,10 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         pinnedBackend = "CPU";
         paramsBackend = "all=disk";
     } else if (selectedDevice == "HTP0") {
-        pinnedBackend = noHmx && noHmx[0] == '0'
+        // HunyuanVideo's VAE stays on the CPU: its 3D convolutions run there anyway, and the NPU
+        // stopped on the replicate-padding copies around them while encoding the start image.
+        const bool vaeOnCpu = (noHmx && noHmx[0] == '0') || modelKind == DIT_MODEL_HUNYUAN_VIDEO;
+        pinnedBackend = vaeOnCpu
             ? "diffusion=HTP0,te=HTP0,vae=CPU"
             : "diffusion=HTP0,te=HTP0,vae=HTP0";
         paramsBackend = "all=disk";
