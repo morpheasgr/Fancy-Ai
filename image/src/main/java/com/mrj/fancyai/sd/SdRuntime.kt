@@ -493,6 +493,9 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         // (joined with concats) blew up the graph and its memory and stopped the NPU on longer clips, so
         // every video model failed. The batched convolutions run as they did before (on the CPU).
         android.system.Os.setenv("SD_CONV2D_SPLIT_BATCH", "0", true)
+        // Wan's fused NPU block ops (rotary embedding through a scaled per-head norm, modulation, gated
+        // residuals) gave scrambled clips on the phone, so Wan runs the plain ops it ran before.
+        android.system.Os.setenv("DIT_WAN_FUSE", "0", true)
         HexagonFusionFallback.markLoading(ctx, kind)
         when {
             // A model type that ran out of NPU fast memory (VTCM) on this phone runs unfused.
