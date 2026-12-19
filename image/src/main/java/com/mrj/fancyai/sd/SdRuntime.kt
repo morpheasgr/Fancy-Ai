@@ -488,7 +488,11 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         }
         // Video models stream their weights every step: load the next layer group while the NPU runs
         // the current one. Still models keep the plain sequential loads until this has proven itself.
-        android.system.Os.setenv("DIT_SEG_PRELOAD", if (kind in DIT_VIDEO_KINDS) "1" else "0", true)
+        // Wan and LingBot (Wan's transformer) still came out as noise with everything else above turned off,
+        // while the same engine on a CPU made a clean clip: they load their weights one group at a time and
+        // run without the NPU's own op fusion, as before the speedups.
+        val wanLike = kind == DIT_MODEL_WAN || kind == DIT_MODEL_LINGBOT
+        android.system.Os.setenv("DIT_SEG_PRELOAD", if (kind in DIT_VIDEO_KINDS && !wanLike) "1" else "0", true)
         // Splitting a video autoencoder's batched frame convolutions into one NPU convolution per frame
         // (joined with concats) blew up the graph and its memory and stopped the NPU on longer clips, so
         // every video model failed. The batched convolutions run as they did before (on the CPU).
@@ -499,7 +503,7 @@ class DitRuntime(private val ctx: Context) : SdRuntime {
         HexagonFusionFallback.markLoading(ctx, kind)
         when {
             // A model type that ran out of NPU fast memory (VTCM) on this phone runs unfused.
-            HexagonFusionFallback.disabledFor(ctx, kind) -> android.system.Os.setenv("GGML_HEXAGON_OPFUSION", "0", true)
+            HexagonFusionFallback.disabledFor(ctx, kind) || wanLike -> android.system.Os.setenv("GGML_HEXAGON_OPFUSION", "0", true)
             kind == DIT_MODEL_ANIMA -> android.system.Os.setenv("GGML_HEXAGON_OPFUSION", ANIMA_OPFUSION_MASK, true)
             else -> android.system.Os.unsetenv("GGML_HEXAGON_OPFUSION")
         }
