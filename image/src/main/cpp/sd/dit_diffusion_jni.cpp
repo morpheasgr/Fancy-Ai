@@ -1174,9 +1174,13 @@ Java_com_mrj_fancyai_sd_DitDiffusion_nativeLoad(
         pinnedBackend = "CPU";
         paramsBackend = "all=disk";
     } else if (selectedDevice == "HTP0") {
-        // HunyuanVideo's VAE stays on the CPU: its 3D convolutions run there anyway, and the NPU
-        // stopped on the replicate-padding copies around them while encoding the start image.
-        const bool vaeOnCpu = (noHmx && noHmx[0] == '0') || modelKind == DIT_MODEL_HUNYUAN_VIDEO;
+        // Wan, LingBot and HunyuanVideo keep their VAE (and tiny preview/decode autoencoder) on the CPU.
+        // Their frames reach each convolution as one batch, which the NPU's direct kernel refuses; the
+        // batch then runs on the CPU against weights the NPU had repacked into its own tile layout, and
+        // the video comes out scrambled. On the CPU the weights stay in their plain layout. Hunyuan's NPU
+        // VAE also stopped on the replicate-padding copies around its 3D convolutions.
+        const bool vaeOnCpu = (noHmx && noHmx[0] == '0') || modelKind == DIT_MODEL_HUNYUAN_VIDEO ||
+                              modelKind == DIT_MODEL_WAN || modelKind == DIT_MODEL_LINGBOT;
         pinnedBackend = vaeOnCpu
             ? "diffusion=HTP0,te=HTP0,vae=CPU"
             : "diffusion=HTP0,te=HTP0,vae=HTP0";
